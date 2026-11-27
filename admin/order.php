@@ -40,6 +40,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 $items = order_items_for($id);
+
+// Product rows for the photos (one query). A missing product gets the placeholder.
+$productIds = array_values(array_unique(array_filter(array_map(
+    fn($it) => (int)($it['product_id'] ?? 0),
+    $items
+))));
+$productsById = [];
+if ($productIds) {
+    $marks = implode(',', array_fill(0, count($productIds), '?'));
+    $st = db()->prepare("SELECT * FROM products WHERE id IN ($marks)");
+    $st->execute($productIds);
+    foreach ($st->fetchAll() as $row) {
+        $productsById[(int)$row['id']] = $row;
+    }
+}
 admin_header('Order #' . strtoupper($order['public_id']));
 ?>
 <div class="head">
@@ -69,21 +84,28 @@ admin_header('Order #' . strtoupper($order['public_id']));
 <div class="order-cols">
   <section>
     <h2>Items</h2>
+    <div class="table-wrap">
     <table>
-      <thead><tr><th>Item</th><th>SKU</th><th>Qty</th><th>Each</th><th>Total</th></tr></thead>
+      <thead><tr><th>Photo</th><th>Item</th><th>Qty</th><th>Total</th></tr></thead>
       <tbody>
-      <?php foreach ($items as $it): ?>
-        <tr><td><?= e($it['name']) ?></td><td><?= e($it['sku']) ?></td><td><?= (int)$it['quantity'] ?></td>
-          <td><?= money((int)$it['unit_price_cents']) ?></td><td><?= money((int)$it['unit_price_cents'] * (int)$it['quantity']) ?></td></tr>
+      <?php foreach ($items as $it):
+        $p = $productsById[(int)($it['product_id'] ?? 0)] ?? null;
+      ?>
+        <tr>
+          <td class="item-thumb-cell"><?php if ($p): ?><a href="<?= e(product_image($p, 1200)) ?>" target="_blank" rel="noopener"><img class="item-thumb" src="<?= e(product_image($p, 160)) ?>" alt="<?= e($it['name']) ?>" width="72" height="72" loading="lazy"></a><?php else: ?><img class="item-thumb" src="/assets/yarn-placeholder.svg" alt="<?= e($it['name']) ?>" width="72" height="72" loading="lazy"><?php endif; ?></td>
+          <td><?= e($it['name']) ?><small class="item-brand"><?= e(implode(' · ', array_filter([$p['brand'] ?? '', 'SKU ' . $it['sku'], money((int)$it['unit_price_cents']) . ' each']))) ?></small></td>
+          <td class="item-qty"><?= (int)$it['quantity'] ?></td>
+          <td><?= money((int)$it['unit_price_cents'] * (int)$it['quantity']) ?></td></tr>
       <?php endforeach; ?>
       </tbody>
       <tfoot>
-        <tr><td colspan="4">Subtotal</td><td><?= money((int)$order['subtotal_cents']) ?></td></tr>
-        <tr><td colspan="4">Shipping</td><td><?= money((int)$order['shipping_cents']) ?></td></tr>
-        <?php if ((int)$order['tax_cents']): ?><tr><td colspan="4">Tax</td><td><?= money((int)$order['tax_cents']) ?></td></tr><?php endif; ?>
-        <tr><th colspan="4">Total</th><th><?= money((int)$order['total_cents']) ?></th></tr>
+        <tr><td colspan="3">Subtotal</td><td><?= money((int)$order['subtotal_cents']) ?></td></tr>
+        <tr><td colspan="3">Shipping</td><td><?= money((int)$order['shipping_cents']) ?></td></tr>
+        <?php if ((int)$order['tax_cents']): ?><tr><td colspan="3">Tax</td><td><?= money((int)$order['tax_cents']) ?></td></tr><?php endif; ?>
+        <tr><th colspan="3">Total</th><th><?= money((int)$order['total_cents']) ?></th></tr>
       </tfoot>
     </table>
+    </div>
   </section>
   <section>
     <h2>Ship to</h2>
