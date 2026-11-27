@@ -65,7 +65,13 @@ return [
         'webhook_secret' => 'whsec_CHANGE_ME',
         // Shown on the shopper's card statement (max 22 chars, letters/numbers/spaces).
         'statement_descriptor_suffix' => 'DISCOUNT YARN',
-        // Turn on only after Stripe Tax is set up on the account.
+        // Connecticut sales tax (6.35%): the id of a Tax Rate made in the Stripe
+        // Dashboard (Product catalog > Tax rates: "CT Sales Tax", 6.35%,
+        // exclusive, country US, state CT). Checkout charges it only when the
+        // shipping address is in Connecticut, on items and shipping. Blank = no tax.
+        // 'ct_tax_rate' => 'txr_CHANGE_ME',
+        // Turn on only after Stripe Tax is set up on the account. Overrides
+        // ct_tax_rate (Stripe works out the tax itself).
         'automatic_tax'  => false,
     ],
 

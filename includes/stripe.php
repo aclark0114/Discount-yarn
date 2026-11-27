@@ -11,6 +11,23 @@ function stripe_key(string $name): string
     return trim((string)config('stripe.' . $name, ''), " \t\n\r\0\x0B\"'");
 }
 
+// The Stripe Tax Rate id (txr_...) for Connecticut sales tax, or '' when it
+// is not configured or Stripe Tax (automatic_tax) is on, which overrides it.
+function ct_tax_rate_id(): string
+{
+    if (config('stripe.automatic_tax')) {
+        return '';
+    }
+    $id = stripe_key('ct_tax_rate');
+    return str_starts_with($id, 'txr_') && !str_contains($id, 'CHANGE_ME') ? $id : '';
+}
+
+// True when checkout charges sales tax, either way.
+function sales_tax_on(): bool
+{
+    return (bool)config('stripe.automatic_tax') || ct_tax_rate_id() !== '';
+}
+
 function stripe_request(string $method, string $path, array $params = []): array
 {
     // Local tests point this at a mock server. Never set on the live site.

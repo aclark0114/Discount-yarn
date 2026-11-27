@@ -101,7 +101,7 @@ admin_header('Order #' . strtoupper($order['public_id']));
       <tfoot>
         <tr><td colspan="3">Subtotal</td><td><?= money((int)$order['subtotal_cents']) ?></td></tr>
         <tr><td colspan="3">Shipping</td><td><?= money((int)$order['shipping_cents']) ?></td></tr>
-        <?php if ((int)$order['tax_cents']): ?><tr><td colspan="3">Tax</td><td><?= money((int)$order['tax_cents']) ?></td></tr><?php endif; ?>
+        <?php if ((int)$order['tax_cents']): ?><tr><td colspan="3"><?= e(order_tax_label($order)) ?></td><td><?= money((int)$order['tax_cents']) ?></td></tr><?php endif; ?>
         <tr><th colspan="3">Total</th><th><?= money((int)$order['total_cents']) ?></th></tr>
       </tfoot>
     </table>

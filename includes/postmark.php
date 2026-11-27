@@ -133,6 +133,13 @@ function order_items_for(int $orderId): array
     return $st->fetchAll();
 }
 
+// Label for an order's tax line: "Sales tax (CT)" when it ships to
+// Connecticut (the only state the store's tax rate covers), else "Sales tax".
+function order_tax_label(array $order): string
+{
+    return preg_match('/,\s*CT(\s|$)/m', (string)($order['shipping_address'] ?? '')) ? 'Sales tax (CT)' : 'Sales tax';
+}
+
 // Builds the item table shared by the order emails. Returns [html, text].
 function order_summary(array $order): array
 {
@@ -149,11 +156,11 @@ function order_summary(array $order): array
         'Shipping' => (int)$order['shipping_cents'],
     ];
     if ((int)$order['tax_cents'] > 0) {
-        $totals['Tax'] = (int)$order['tax_cents'];
+        $totals[order_tax_label($order)] = (int)$order['tax_cents'];
     }
     $totals['Total'] = (int)$order['total_cents'];
     foreach ($totals as $label => $cents) {
-        $rowsHtml .= '<tr><td style="padding:4px 0;color:#5b5049">' . $label . '</td><td style="padding:4px 0;text-align:right">' . money($cents) . '</td></tr>';
+        $rowsHtml .= '<tr><td style="padding:4px 0;color:#5b5049">' . e($label) . '</td><td style="padding:4px 0;text-align:right">' . money($cents) . '</td></tr>';
         $rowsText .= $label . ': ' . money($cents) . "\n";
     }
     $html = '<table style="width:100%;border-collapse:collapse;font-size:15px">' . $rowsHtml . '</table>';
@@ -207,13 +214,13 @@ function send_order_owner_notice(array $order): bool
     }
     $totals = ['Subtotal' => (int)$order['subtotal_cents'], 'Shipping' => (int)$order['shipping_cents']];
     if ((int)$order['tax_cents'] > 0) {
-        $totals['Tax'] = (int)$order['tax_cents'];
+        $totals[order_tax_label($order)] = (int)$order['tax_cents'];
     }
     $totals['Total paid'] = (int)$order['total_cents'];
     $totalsHtml = '';
     $totalsText = '';
     foreach ($totals as $label => $cents) {
-        $totalsHtml .= '<tr><td></td><td style="padding:3px 0;color:#5b5049">' . $label . '</td><td style="padding:3px 0;text-align:right">' . money($cents) . '</td></tr>';
+        $totalsHtml .= '<tr><td></td><td style="padding:3px 0;color:#5b5049">' . e($label) . '</td><td style="padding:3px 0;text-align:right">' . money($cents) . '</td></tr>';
         $totalsText .= $label . ': ' . money($cents) . "\n";
     }
     $flag = (int)$order['oversold'] ? '<p style="color:#9b2c2c"><strong>Heads up:</strong> at least one item was oversold. Check stock before packing.</p>' : '';

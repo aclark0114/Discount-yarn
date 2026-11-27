@@ -56,6 +56,11 @@ function checkout_embedded(): bool
 
 function create_checkout_session(array $order, array $lines): array
 {
+    $taxRate = ct_tax_rate_id();
+    $shipping = (int)$order['shipping_cents'];
+    // Manual tax rates can't be put on shipping_options, and Connecticut
+    // taxes shipping, so in that mode paid shipping goes in as a line item.
+    $shippingLine = $taxRate !== '' && $shipping > 0;
     $returnUrl = url('success.php?order=' . $order['public_id'] . '&session_id={CHECKOUT_SESSION_ID}');
     $params = [
         'mode'                => 'payment',
@@ -88,18 +93,42 @@ function create_checkout_session(array $order, array $lines): array
             ],
         ];
     }
-    $shipping = (int)$order['shipping_cents'];
-    $params['shipping_options'] = [[
-        'shipping_rate_data' => [
-            'type'         => 'fixed_amount',
-            'display_name' => $shipping === 0 ? 'Free shipping' : 'Standard shipping',
-            'fixed_amount' => ['amount' => $shipping, 'currency' => 'usd'],
-            'delivery_estimate' => [
-                'minimum' => ['unit' => 'business_day', 'value' => 3],
-                'maximum' => ['unit' => 'business_day', 'value' => 7],
+    if ($shippingLine) {
+        $params['line_items'][] = [
+            'quantity'   => 1,
+            'price_data' => [
+                'currency'     => 'usd',
+                'unit_amount'  => $shipping,
+                'product_data' => [
+                    'name'        => 'Shipping',
+                    'description' => 'Standard shipping, 3 to 7 business days',
+                    'metadata'    => ['sku' => 'SHIPPING'],
+                ],
             ],
-        ],
-    ]];
+        ];
+        // Tells fulfillment that amount_subtotal includes shipping.
+        $params['metadata']['shipping_line'] = '1';
+    }
+    if ($taxRate !== '') {
+        // Stripe applies the rate only when the shipping address is in
+        // Connecticut (the rate's jurisdiction); everyone else pays no tax.
+        foreach ($params['line_items'] as $i => $item) {
+            $params['line_items'][$i]['dynamic_tax_rates'] = [$taxRate];
+        }
+    }
+    if (!$shippingLine) {
+        $params['shipping_options'] = [[
+            'shipping_rate_data' => [
+                'type'         => 'fixed_amount',
+                'display_name' => $shipping === 0 ? 'Free shipping' : 'Standard shipping',
+                'fixed_amount' => ['amount' => $shipping, 'currency' => 'usd'],
+                'delivery_estimate' => [
+                    'minimum' => ['unit' => 'business_day', 'value' => 3],
+                    'maximum' => ['unit' => 'business_day', 'value' => 7],
+                ],
+            ],
+        ]];
+    }
     if (config('stripe.automatic_tax')) {
         $params['automatic_tax'] = ['enabled' => 'true'];
     }
@@ -154,6 +183,14 @@ function fulfill_from_session(array $session): ?array
             ]));
         }
         $totals = $session['total_details'] ?? [];
+        $subtotal = (int)($session['amount_subtotal'] ?? $order['subtotal_cents']);
+        $shipping = (int)($totals['amount_shipping'] ?? $order['shipping_cents']);
+        if (($session['metadata']['shipping_line'] ?? '') === '1') {
+            // Shipping was a line item: it is inside amount_subtotal, and
+            // amount_shipping is 0. The order row has the amount charged.
+            $shipping = (int)$order['shipping_cents'];
+            $subtotal = max(0, $subtotal - $shipping);
+        }
 
         $oversold = 0;
         $take = $pdo->prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
@@ -179,8 +216,8 @@ function fulfill_from_session(array $session): ?array
             (string)($ship['name'] ?? $customer['name'] ?? ''),
             $address,
             is_string($session['payment_intent'] ?? null) ? $session['payment_intent'] : null,
-            (int)($session['amount_subtotal'] ?? $order['subtotal_cents']),
-            (int)($totals['amount_shipping'] ?? $order['shipping_cents']),
+            $subtotal,
+            $shipping,
             (int)($totals['amount_tax'] ?? 0),
             (int)($session['amount_total'] ?? $order['total_cents']),
             $oversold,

@@ -61,6 +61,37 @@ if ($ok) {
     }
 }
 
+// Connecticut sales tax: a Tax Rate made in the Stripe Dashboard, applied
+// by Checkout only to Connecticut shipping addresses.
+$rateId = stripe_key('ct_tax_rate');
+$rateShown = substr($rateId, 0, 8) . '...';
+if (config('stripe.automatic_tax')) {
+    $rows[] = ['CT sales tax', true, 'Stripe Tax (automatic_tax) is on and works out tax itself'
+        . ($rateId !== '' ? ', so the ct_tax_rate (' . $rateShown . ') is not used.' : '. ct_tax_rate is not used.')];
+} elseif ($rateId === '' || str_contains($rateId, 'CHANGE_ME')) {
+    $rows[] = ['CT sales tax', true, 'Off. No sales tax is charged. To charge Connecticut sales tax, set stripe.ct_tax_rate (see README, Sales tax).'];
+} elseif (!str_starts_with($rateId, 'txr_')) {
+    $rows[] = ['CT sales tax', false, 'stripe.ct_tax_rate should be a Tax Rate id starting with txr_. Tax is off until it is fixed.'];
+} else {
+    $detail = 'On: ' . $rateShown . ' is added to every item and to shipping; Stripe charges it only for Connecticut shipping addresses.';
+    $good = true;
+    if ($ok) {
+        try {
+            $rate = stripe_request('GET', 'tax_rates/' . rawurlencode($rateId));
+            $detail .= ' Stripe says: ' . ($rate['display_name'] ?? '') . ', ' . ($rate['percentage'] ?? '?') . '%, '
+                . ($rate['country'] ?? '?') . '-' . ($rate['state'] ?? '?') . ', '
+                . (!empty($rate['inclusive']) ? 'inclusive' : 'exclusive') . (empty($rate['active']) ? ', ARCHIVED' : '') . '.';
+            if (!empty($rate['inclusive']) || empty($rate['active']) || ($rate['country'] ?? '') !== 'US' || ($rate['state'] ?? '') !== 'CT') {
+                $good = false;
+                $detail .= ' It should be active, exclusive, country US, state CT.';
+            }
+        } catch (Throwable $ex) {
+            $detail .= ' Its settings could not be checked with this key (' . str_replace($rateId, $rateShown, $ex->getMessage()) . '). That is fine for a restricted key; check the rate in the Stripe Dashboard.';
+        }
+    }
+    $rows[] = ['CT sales tax', $good, $detail];
+}
+
 admin_header('Stripe check');
 ?>
 <div class="head"><h1>Stripe check</h1></div>

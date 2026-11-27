@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/includes/bootstrap.php';
 require __DIR__ . '/includes/layout.php';
+require_once __DIR__ . '/includes/stripe.php';
 
 page_header('Shipping and returns', 'Shipping rates, delivery times and our return policy.');
 ?>
@@ -10,6 +11,9 @@ page_header('Shipping and returns', 'Shipping rates, delivery times and our retu
   <ul>
     <li>We ship to US addresses only for now.</li>
     <li>Flat rate <?= money((int)config('shipping.flat_rate_cents')) ?>. Free on orders of <?= money((int)config('shipping.free_over_cents')) ?> or more.</li>
+    <?php if (sales_tax_on()): ?>
+    <li>Orders shipping to Connecticut include 6.35% Connecticut sales tax (on the yarn and the shipping), shown at checkout before you pay.</li>
+    <?php endif; ?>
     <li>You'll get an email with tracking when your order ships.</li>
   </ul>
   <h2>Returns</h2>

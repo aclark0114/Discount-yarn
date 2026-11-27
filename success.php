@@ -42,6 +42,12 @@ page_header('Thank you');
     <?php foreach ($items as $it): ?>
       <li><span><?= e($it['name']) ?> &times; <?= (int)$it['quantity'] ?></span><span><?= money((int)$it['unit_price_cents'] * (int)$it['quantity']) ?></span></li>
     <?php endforeach; ?>
+    <?php if ($paid): ?>
+      <li><span>Shipping</span><span><?= (int)$order['shipping_cents'] ? money((int)$order['shipping_cents']) : 'Free' ?></span></li>
+      <?php if ((int)$order['tax_cents'] > 0): ?>
+        <li><span><?= e(order_tax_label($order)) ?></span><span><?= money((int)$order['tax_cents']) ?></span></li>
+      <?php endif; ?>
+    <?php endif; ?>
     <li class="total"><span>Total</span><span><?= money((int)$order['total_cents']) ?></span></li>
   </ul>
   <a class="btn" href="/shop.php">Keep shopping</a>

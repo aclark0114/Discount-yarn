@@ -39,7 +39,7 @@ A small PHP + MySQL yarn shop for GoDaddy cPanel. Shoppers browse, fill a cart, 
    - Developers > Webhooks > Add endpoint: `https://discount-yarn.com/webhook.php`, events `checkout.session.completed`, `checkout.session.async_payment_succeeded`, `checkout.session.expired`. Copy the signing secret into `stripe.webhook_secret`.
    - Every store payment is tagged with `metadata.store = discount-yarn` and described as "Discount Yarn order #...", so it's easy to tell apart from Leafwood client invoices in Stripe. The webhook ignores anything without that tag.
    - Optional: set `statement_descriptor_suffix` so card statements read e.g. `LEAFWOOD* DISCOUNT YARN`.
-   - Optional: once Stripe Tax is set up, set `automatic_tax` to `true`.
+   - Optional: Connecticut sales tax, see **Sales tax** below.
 7. **Postmark.** Create a new server for the store. Under Sender Signatures, verify the `discount-yarn.com` domain (add the DKIM and Return-Path DNS records in cPanel Zone Editor). Copy the server's API token into `postmark.server_token`.
 8. **Cron.** cPanel > Cron Jobs, once a day: `php -q /home/xwy78w88pv1w/public_html/discount-yarn.com/cron/expire_pending.php`
 9. **Test.** Use a Stripe test key and test webhook secret first, buy something with card `4242 4242 4242 4242`, and confirm the order shows in `/admin/orders.php` and the emails arrive. Then switch to live keys.
@@ -174,6 +174,24 @@ How it works:
 - In bulk: `/admin/import.php`. Download the template, fill it in, upload. Rows match on SKU, so the same file updates existing yarn. Blank cells keep current values. Choose "Add to current stock" when a new shipment arrives.
 - Weights are Lace, Fingering, Sport, DK, Worsted, Aran, Bulky, Super Bulky.
 - A sale price lower than the regular price shows as "X% off" and is what Stripe charges.
+
+## Sales tax
+
+The store charges Connecticut sales tax (6.35%) on orders shipping to Connecticut. Other states pay no tax. Confirm with your CPA that the business is registered and holds a Connecticut sales tax permit, and whether you need to collect anywhere else, before turning it on.
+
+1. **Create the rate in Stripe** (Leafwood account, live mode; repeat in test mode for testing): Product catalog > Tax rates > New (or Settings > Tax > Tax rates, depending on the dashboard version):
+   - Display name: `CT Sales Tax`
+   - Description: `Connecticut sales tax` (optional)
+   - Rate: `6.35` %
+   - Type: **Exclusive** (added on top of the price, not included in it)
+   - Country: `United States`, State: `Connecticut`
+   - Jurisdiction: `Connecticut`
+2. **Put the id in the config.** Copy the rate's id (`txr_...`) into the `stripe` section: `'ct_tax_rate' => 'txr_...',`. The store's restricted key doesn't need any new permission; the store never creates or changes the rate.
+3. **Check it** on `/admin/stripe.php` (row "CT sales tax"). It shows whether tax is on and the first characters of the rate id. If the key can't read tax rates it says so; that's fine.
+
+What shoppers see: Stripe's checkout adds a "CT Sales Tax" line once a Connecticut shipping address is entered. Shipping is taxable in Connecticut, so while the rate is set, paid shipping appears as a "Shipping" line item in checkout (Stripe can't put a manual tax rate on a shipping option) and is taxed along with the yarn for Connecticut addresses. Free shipping still shows as "Free shipping". The order emails, the thank-you page and the admin order page show a "Sales tax (CT)" row when tax was charged. The shipping page mentions the tax.
+
+Stripe Tax is the alternative: set `automatic_tax` to `true` after setting up Stripe Tax on the account and Stripe works out the tax for every state you register in. It overrides `ct_tax_rate` (the two can't be combined in Stripe), and shipping goes back to a normal shipping option.
 
 ## How an order flows
 
