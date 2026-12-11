@@ -1,11 +1,12 @@
 <?php
 // First-party visitor activity. Page views arrive from a small beacon in
 // assets/script.js (so bots that don't run JavaScript aren't counted);
-// add-to-cart and checkout are logged by the server. No IP addresses or
-// cookies are stored: a visitor is a hash of IP, browser and date that
-// changes every day. Logged-in admins are never counted. Only a coarse
-// location (country, region, city, looked up from the IP by includes/geoip.php)
-// is kept with an event, never the IP itself.
+// add-to-cart and checkout are logged by the server. No IP addresses are
+// stored and these stats set no cookies: a visitor is a hash of IP, browser
+// and date that changes every day. Logged-in admins are never counted. Only a
+// coarse location (country, region, city, looked up from the IP by
+// includes/geoip.php) is kept with an event, never the IP itself. (Reddit ads
+// tracking, when configured, is separate: see includes/reddit.php.)
 
 declare(strict_types=1);
 

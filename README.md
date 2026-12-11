@@ -9,15 +9,16 @@ A small PHP + MySQL yarn shop for GoDaddy cPanel. Shoppers browse, fill a cart, 
 | `index.php`, `shop.php`, `product.php` | Home, catalog (search, weight/brand filters, sale filter, sorting), product page |
 | `cart.php`, `checkout.php`, `success.php` | Session cart, checkout page with Stripe's embedded payment form, thank-you page |
 | `webhook.php` | Stripe webhook: marks orders paid, takes stock, sends emails |
-| `about.php`, `shipping.php`, `sitemap.php`, `robots.txt` | Info pages and SEO |
+| `about.php`, `shipping.php`, `privacy.php`, `sitemap.php`, `robots.txt` | Info pages (including the privacy page) and SEO |
 | `admin/` | Login, products (quick stock edits), add/edit product with photo, CSV import, orders, mark shipped |
 | `includes/` | Config, DB, cart, Stripe and Postmark clients (no Composer needed) |
 | `cron/expire_pending.php` | Daily cleanup of checkouts that never paid, and of visitor data older than 180 days |
 | `track.php`, `includes/activity.php`, `admin/visitors.php` | First-party visitor activity and the admin Visitors page |
+| `includes/reddit.php` | Reddit ads tracking: the Reddit Pixel and the Conversions API (off until configured) |
 | `includes/geoip.php`, `cron/geo_update.php` | Visitor locations: a small reader for the DB-IP city database, and the monthly download of it |
 | `cron/shopify_sync.php`, `includes/shopify_sync.php` | Copies the Shopify catalog into the products table (every 15 minutes) |
 | `includes/shopify.php`, `cron/shopify_check.php`, `admin/shopify.php` | Shopify login, token caching, connection test, Sync now |
-| `schema.sql`, `schema_v2_shopify.sql`, `schema_v3_pricing_groups.sql`, `schema_v4_images.sql`, `schema_v5_visitors.sql`, `schema_v6_categories.sql`, `schema_v7_email.sql`, `schema_v8_consent.sql`, `schema_v9_hide.sql`, `schema_v10_geo.sql` | Database tables, run once each in phpMyAdmin, in order |
+| `schema.sql`, `schema_v2_shopify.sql`, `schema_v3_pricing_groups.sql`, `schema_v4_images.sql`, `schema_v5_visitors.sql`, `schema_v6_categories.sql`, `schema_v7_email.sql`, `schema_v8_consent.sql`, `schema_v9_hide.sql`, `schema_v10_geo.sql`, `schema_v11_reddit.sql` | Database tables, run once each in phpMyAdmin, in order |
 | `admin/pricing.php`, `includes/pricing.php` | Discount tiers for Shopify yarn |
 | `includes/catalog.php` | Grouped catalog: one card and one page per product, with a colorway picker |
 | `config.sample.php` | Template for `config.php` (server only, never committed) |
@@ -154,7 +155,7 @@ The header shows `assets/logo.png` and the browser tab shows `assets/favicon-32.
 How it works:
 - **Recording:** page views come from a small first-party ping in `assets/script.js` to `track.php`. Add-to-cart and checkout are recorded by the server.
 - **Who's left out:** bots, browsers with Do Not Track on, and logged-in admins.
-- **Privacy:** no IP addresses or tracking cookies are stored. A visitor is an anonymous ID that changes daily, so "visitors" means people per day. Data older than 180 days is deleted by the daily cron.
+- **Privacy:** no IP addresses are stored and the visitor stats set no cookies (the only first-party cookie is the session cookie that holds the cart). A visitor is an anonymous ID that changes daily, so "visitors" means people per day. Data older than 180 days is deleted by the daily cron.
 - **Setup:** run `schema_v5_visitors.sql` in phpMyAdmin first. Until then, the page says so.
 - **Time zone:** times use `timezone` from the config (default `America/New_York`).
 
@@ -192,6 +193,32 @@ The store charges Connecticut sales tax (6.35%) on orders shipping to Connecticu
 What shoppers see: Stripe's checkout adds a "CT Sales Tax" line once a Connecticut shipping address is entered. Shipping is taxable in Connecticut, so while the rate is set, paid shipping appears as a "Shipping" line item in checkout (Stripe can't put a manual tax rate on a shipping option) and is taxed along with the yarn for Connecticut addresses. Free shipping still shows as "Free shipping". The order emails, the thank-you page and the admin order page show a "Sales tax (CT)" row when tax was charged. The shipping page mentions the tax.
 
 Stripe Tax is the alternative: set `automatic_tax` to `true` after setting up Stripe Tax on the account and Stripe works out the tax for every state you register in. It overrides `ct_tax_rate` (the two can't be combined in Stripe), and shipping goes back to a normal shipping option.
+
+## Reddit ads tracking
+
+The Reddit Pixel and Reddit's Conversions API (CAPI) measure which Reddit ads lead to sales. Both are off until `reddit.pixel_id` is set in the config.
+
+- **Pixel (in the browser):** every store page loads Reddit's base code and fires `PageVisit`. Product pages fire `ViewContent`; a search on the shop page fires `Search` (the search words are not sent); an add to cart fires `AddToCart` on the next page; a confirmed email sign-up fires `SignUp`; a sent contact message fires `Lead`; the thank-you page for a paid order fires `Purchase` once, with the total, item count, products and the order number as the conversion id.
+- **Conversions API (from the server):** when an order is first marked paid (webhook or thank-you page), the store sends the same `Purchase` to Reddit with the same conversion id, so Reddit counts it once. It carries the order total, item count, products, the Reddit click id (`rdt_cid`) if the shopper came from an ad, the pixel's `_rdt_uuid` cookie, and the shopper's email lowercased and SHA-256 hashed. No IP address or browser details are sent. A Reddit outage never holds up the order, emails or the webhook.
+- **Who's left out:** browsers sending Do Not Track or Global Privacy Control (no pixel, no click id kept, the order is never reported), bots, and logged-in admins.
+- **Privacy page:** `/privacy.php` (linked in the footer) describes the Reddit tracking only while it is on.
+- **Status:** admin > Visitors, at the bottom, shows whether the pixel and CAPI are on, test mode, and the last server event's result (never the token). The result is kept in `discount-yarn-reddit.json` next to the config.
+
+Setup:
+1. In Reddit Ads, open **Events Manager** and copy the pixel id (starts with `a2_`).
+2. In Events Manager, open **Conversions API** and **generate an access token**. It is a secret: put it only in the server config, never in the repo, email or chat.
+3. Add to the server config (see `config.sample.php`):
+   ```php
+   'reddit' => [
+       'pixel_id'       => 'a2_xxxxxxxxxxxx',
+       'capi_token'     => 'the access token',
+       'capi_test_mode' => true,   // for the first test order
+   ],
+   ```
+4. Run `schema_v11_reddit.sql` in phpMyAdmin (adds the click id, pixel id and tracking flag to orders). Until it is run the pixel works, but no purchases go to the Conversions API.
+5. Deploy (Update from Remote, Deploy HEAD Commit).
+6. Check: open the store with Reddit's **Pixel Helper** browser extension (in a browser without Do Not Track or Global Privacy Control, and logged out of admin) and look for PageVisit and ViewContent. Place a test order; Events Manager's **Events overview / Test events** should show the pixel Purchase and the server Purchase, and admin > Visitors should say the last server event was accepted.
+7. Set `capi_test_mode` to `false` so server events count.
 
 ## How an order flows
 

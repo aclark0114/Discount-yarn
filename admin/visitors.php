@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/_auth.php';
 require __DIR__ . '/../includes/activity.php';
+require_once __DIR__ . '/../includes/reddit.php';
 
 $ranges = [1 => 'Today', 7 => 'Last 7 days', 30 => 'Last 30 days', 90 => 'Last 90 days'];
 $days = isset($_GET['days']) && isset($ranges[(int)$_GET['days']]) ? (int)$_GET['days'] : 7;
@@ -268,4 +269,35 @@ admin_header('Visitors');
   <?php endif; ?>
   <p class="muted-note">Counts people who browse with JavaScript on and Do Not Track off. Bots and your own admin sessions are left out. No IP addresses are stored; a visitor ID changes every day, so "visitors" means people per day. Data older than <?= ACTIVITY_KEEP_DAYS ?> days is removed by the daily cron.</p>
 <?php endif; ?>
+
+<?php
+// Reddit ads tracking status. Never shows the access token.
+$rLast = reddit_last_result();
+$rOk = '<span style="color:#2f5d50;font-weight:700">On</span>';
+$rRows = [
+    ['Reddit Pixel', reddit_enabled() ? $rOk . ' ' . e(reddit_pixel_id()) : 'Off (reddit.pixel_id is blank)'],
+    ['Conversions API', reddit_capi_enabled() ? $rOk . ' (access token set)' : (reddit_enabled() ? 'Off (no access token set)' : 'Off')],
+    ['Test mode', reddit_test_mode() ? '<span class="flag">On</span> server events are sent as tests and don\'t count' : 'Off'],
+    ['Order attribution', reddit_has_order_columns() ? 'Ready' : '<span class="flag">Run schema_v11_reddit.sql</span> until then no purchases are reported to the Conversions API'],
+];
+if ($rLast) {
+    $rRows[] = ['Last server event', e(date('M j, g:ia', strtotime((string)$rLast['at']))) . ', ' . e($rLast['event'] ?? '')
+        . (!empty($rLast['conversion_id']) ? ' for order #' . e(strtoupper((string)$rLast['conversion_id'])) : '')
+        . (!empty($rLast['test_mode']) ? ' (test)' : '') . ': '
+        . (!empty($rLast['ok']) ? '<span style="color:#2f5d50;font-weight:700">Accepted</span>' : '<span class="flag">Not accepted</span> ' . e($rLast['error'] ?? ''))];
+} elseif (reddit_capi_enabled()) {
+    $rRows[] = ['Last server event', 'None yet. One is sent when an order is paid.'];
+}
+?>
+<h2>Reddit ads tracking</h2>
+<div class="table-wrap">
+  <table>
+    <tbody>
+    <?php foreach ($rRows as [$label, $html]): ?>
+      <tr><th><?= e($label) ?></th><td><?= $html ?></td></tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table>
+</div>
+<p class="muted-note">The pixel reports page views, product views, searches, adds to cart, sign-ups, contact messages and purchases to Reddit. Paid orders are also sent from the server with a hashed email. Shoppers with Do Not Track or Global Privacy Control on, bots and your admin sessions are left out. Setup is in the README.</p>
 <?php admin_footer();

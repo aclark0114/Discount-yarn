@@ -19,6 +19,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($new > $have) {
                 require_once __DIR__ . '/includes/activity.php';
                 activity_log('add_to_cart', ['path' => '/product.php', 'product' => $p['group_slug'] ?: $p['slug'], 'value_cents' => effective_price($p) * ($new - $have)]);
+                reddit_remember_add_to_cart($p, $new - $have, effective_price($p) * ($new - $have));
             }
             $label = $p['name'] . ($p['colorway'] !== '' ? ' (' . $p['colorway'] . ')' : '');
             if ($new <= $have) {

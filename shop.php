@@ -61,6 +61,9 @@ function shop_link(array $changes): string
     return '/shop.php' . ($params ? '?' . http_build_query($params) : '');
 }
 
+if ($q !== '') {
+    reddit_event('Search');
+}
 page_header($heading, 'Shop ' . strtolower($heading) . ' at discount prices.', $active);
 ?>
 <div class="wrap section">

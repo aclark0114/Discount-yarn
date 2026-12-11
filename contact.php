@@ -32,6 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!$errors) {
             if (contact_send($form)) {
                 $sent = true;
+                reddit_event('Lead');
             } else {
                 $errors[] = 'Sorry, your message didn\'t send. Please email us at ' . config('support_email') . ' instead.';
             }

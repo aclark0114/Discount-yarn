@@ -83,6 +83,18 @@ return [
         'broadcast_stream' => 'broadcast',       // email blasts (create a Broadcast stream in Postmark)
     ],
 
+    // Reddit ads tracking (see README, Reddit ads tracking). Everything is off
+    // while pixel_id is blank. pixel_id is public (it shows in page source);
+    // capi_token is a SECRET: the Conversions API access token generated in
+    // Reddit Events Manager. Blank token = pixel only, no server events.
+    // capi_test_mode sends server events as tests that don't count; turn it
+    // off once Events Manager shows them arriving.
+    'reddit' => [
+        'pixel_id'       => '',      // e.g. a2_xxxxxxxxxxxx, Events Manager > your pixel
+        'capi_token'     => '',      // Events Manager > Conversions API > Generate access token
+        'capi_test_mode' => false,
+    ],
+
     // Shipping (US only to start). Amounts in cents.
     'shipping' => [
         'countries'        => ['US'],

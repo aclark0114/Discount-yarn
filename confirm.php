@@ -4,6 +4,13 @@ require __DIR__ . '/includes/layout.php';
 require __DIR__ . '/includes/subscribers.php';
 
 $s = subscriber_confirm((string)($_GET['t'] ?? ''));
+// Reddit SignUp, only right after the address is confirmed (not when an old
+// link is opened again). The conversion id lets Reddit drop a repeat.
+if ($s && $s['status'] === 'confirmed' && !empty($s['confirmed_at']) && strtotime((string)$s['confirmed_at']) >= time() - 900
+    && empty($_SESSION['reddit_signup']) && reddit_tracking_allowed()) {
+    reddit_event('SignUp', ['conversionId' => 'signup-' . substr(hash('sha256', 'reddit-signup|' . $s['id'] . '|' . CONFIG_FILE), 0, 16)]);
+    $_SESSION['reddit_signup'] = true;
+}
 page_header('Email list');
 ?>
 <div class="wrap section narrow">

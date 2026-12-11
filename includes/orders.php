@@ -7,6 +7,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/stripe.php';
 require_once __DIR__ . '/postmark.php';
 require_once __DIR__ . '/shopify_sync.php';
+require_once __DIR__ . '/reddit.php';
 
 // Tags every Checkout Session so the webhook can ignore the Leafwood
 // account's other payments.
@@ -43,6 +44,8 @@ function create_pending_order(array $lines): array
         $ins->execute([$orderId, (int)$p['id'], $p['sku'], $name, $l['unit'], $l['qty']]);
     }
     $pdo->commit();
+    // The Reddit ad click and pixel id from this visit, when tracking is on.
+    reddit_attach_to_order($orderId);
     return order_by_id($orderId);
 }
 
@@ -243,6 +246,8 @@ function fulfill_from_session(array $session): ?array
     } catch (Throwable $ex) {
         error_log('Shopify stock push failed: ' . $ex->getMessage());
     }
+    // Only reached the first time the order is paid. Never throws.
+    reddit_report_purchase($order);
     return order_by_id((int)$order['id']);
 }
 

@@ -27,6 +27,7 @@ PHP 8 + MySQL yarn shop on GoDaddy cPanel. Stripe Checkout (Leafwood Advisory's 
 - Schema changes go in a new `schema_vN_*.sql` file run by hand in phpMyAdmin. SQL in pages must also run on SQLite (used for local testing).
 - Visitor activity goes through `activity_log()` (includes/activity.php), which never throws and skips bots and admins. Never store IP addresses; the visitor id is a daily hash.
 - Visitor location: `geo_lookup()` (includes/geoip.php, pure-PHP reader for the DB-IP .mmdb that `cron/geo_update.php` downloads into `cache_dir`) turns REMOTE_ADDR into country, region and city, which `activity_log()` stores when the schema_v10 columns exist. Only those three are stored, never the IP. Keep the DB-IP credit on admin/visitors.php.
+- Reddit ads tracking lives in `includes/reddit.php` and is off while `reddit.pixel_id` is blank. Gate every pixel event and click-id capture on `reddit_tracking_allowed()` (no bots, admins, DNT or GPC); the CAPI Purchase goes out only from `fulfill_from_session()` on the first paid transition and only for orders with `reddit_track = 1` (schema_v11). Pixel `conversionId` and CAPI `conversion_id` are both the order `public_id`. Never print or log `reddit.capi_token`; emails go to Reddit only SHA-256 hashed; never send IPs.
 - Cron scripts run under `php -q` and exit if called over the web (see `cron/expire_pending.php`).
 - Bump `ASSET_VERSION` in `includes/layout.php` when `assets/styles.css` or `assets/script.js` changes.
 

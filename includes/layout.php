@@ -4,6 +4,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/cart.php';
+require_once __DIR__ . '/reddit.php';
 
 const ASSET_VERSION = '13';
 
@@ -61,6 +62,7 @@ function page_header(string $title, string $description = '', string $active = '
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,400;0,600;1,400&family=Nunito+Sans:wght@400;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/assets/styles.css?v=<?= ASSET_VERSION ?>">
+<?php reddit_pixel_head(); ?>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -134,12 +136,14 @@ function page_footer(): void
       <a href="/contact.php">Contact us</a>
       <a href="/contact.php?topic=sell">Shops: sell us your yarn</a>
       <a href="/shipping.php">Shipping and returns</a>
+      <a href="/privacy.php">Privacy</a>
       <a href="mailto:<?= e(config('support_email')) ?>"><?= e(config('support_email')) ?></a>
     </div>
   </div>
   <div class="wrap footer-base">&copy; <?= date('Y') ?> <?= e($store) ?>. Payments processed securely by Stripe.</div>
 </footer>
 <script src="/assets/script.js?v=<?= ASSET_VERSION ?>" defer></script>
+<?php reddit_pixel_footer(); ?>
 </body>
 </html>
 <?php

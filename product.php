@@ -107,6 +107,7 @@ $specs = array_filter([
 ]);
 
 $prices = array_map('effective_price', $variants);
+reddit_event('ViewContent', ['products' => [reddit_product($p)]]);
 $canonical = url(group_url($slug));
 page_header($p['name'], mb_substr(trim((string)preg_replace('/\s+/u', ' ', strip_tags($description))) ?:$p['name'] . ' yarn at discount prices.', 0, 155), '', $canonical);
 ?>
