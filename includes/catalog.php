@@ -111,3 +111,98 @@ function group_card(array $g): void
   </article>
 <?php
 }
+
+// Daily rotation for the home page. The seed is a string such as
+// "2026-12-13|hero|worsted", so the same day always gives the same picks and
+// the picks change from one day to the next.
+function home_rotation_key(string $seed): int
+{
+    return crc32($seed) & 0x7fffffff;
+}
+
+// Groups in slug order, so picks by index do not depend on the database's
+// order for ties.
+function home_slug_sorted(array $groups): array
+{
+    usort($groups, fn($a, $b) => strcmp((string)$a['group_slug'], (string)$b['group_slug']));
+    return $groups;
+}
+
+// The 4 photos at the top of the home page: yarn only, in stock, active, with
+// a photo. One per weight for the 4 best-stocked weights, each picked from the
+// top 30 candidates for that weight. If fewer than 4 weights qualify, the
+// rest come from other yarn, never repeating a group.
+function home_hero_photos(string $day): array
+{
+    $heroWhere = ['is_active = 1', 'stock > 0', "category = 'yarn'", '(image_url IS NOT NULL OR image IS NOT NULL)'];
+    $weights = db()->query(
+        "SELECT weight FROM products WHERE is_active = 1 AND stock > 0 AND category = 'yarn' AND weight <> ''
+         AND (image_url IS NOT NULL OR image IS NOT NULL) GROUP BY weight ORDER BY COUNT(DISTINCT group_slug) DESC, weight"
+    )->fetchAll(PDO::FETCH_COLUMN);
+
+    $picks = [];
+    $taken = [];
+    foreach ($weights as $w) {
+        if (count($picks) >= 4) {
+            break;
+        }
+        $cands = home_slug_sorted(catalog_groups([...$heroWhere, 'weight = ?'], [$w], 'featured', 30));
+        if (!$cands) {
+            continue;
+        }
+        $g = $cands[home_rotation_key($day . '|hero|' . $w) % count($cands)];
+        $picks[] = $g;
+        $taken[] = (string)$g['group_slug'];
+    }
+
+    // Fewer than 4 weights in stock: fill up with other yarn.
+    if (count($picks) < 4) {
+        $pool = array_values(array_filter(
+            catalog_groups($heroWhere, [], 'featured', 200),
+            fn($g) => !in_array((string)$g['group_slug'], $taken, true)
+        ));
+        usort($pool, fn($a, $b) => home_rotation_key($day . '|hero|fill|' . $a['group_slug'])
+            <=> home_rotation_key($day . '|hero|fill|' . $b['group_slug']));
+        foreach ($pool as $g) {
+            if (count($picks) >= 4) {
+                break;
+            }
+            $picks[] = $g;
+        }
+    }
+
+    usort($picks, fn($a, $b) => home_rotation_key($day . '|order|' . $a['group_slug'])
+        <=> home_rotation_key($day . '|order|' . $b['group_slug']));
+    return $picks;
+}
+
+// The "In stock now" section: starred in-stock groups first (owner's
+// 'featured' order), then the rest of the in-stock catalog in a seeded daily
+// order. $avoid (e.g. the hero picks) is skipped unless there are not enough
+// other groups to fill the section.
+function home_in_stock_groups(string $day, int $count = 8, array $avoid = []): array
+{
+    $all = catalog_groups(['is_active = 1', 'stock > 0'], [], 'featured', 500);
+
+    $chosen = [];
+    foreach ($all as $g) {
+        if ((int)$g['featured'] > 0 && count($chosen) < $count) {
+            $chosen[] = $g;
+        }
+    }
+    $chosenSlugs = array_map(fn($g) => (string)$g['group_slug'], $chosen);
+    $need = $count - count($chosen);
+    if ($need <= 0) {
+        return $chosen;
+    }
+
+    $pool = array_values(array_filter($all, fn($g) => !in_array((string)$g['group_slug'], $chosenSlugs, true)));
+    $preferred = array_values(array_filter($pool, fn($g) => !in_array((string)$g['group_slug'], $avoid, true)));
+    if (count($preferred) < $need) {
+        $preferred = $pool;
+    }
+    usort($preferred, fn($a, $b) => home_rotation_key($day . '|stock|' . $a['group_slug'])
+        <=> home_rotation_key($day . '|stock|' . $b['group_slug']));
+
+    return array_merge($chosen, array_slice($preferred, 0, $need));
+}

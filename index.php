@@ -3,38 +3,16 @@ require __DIR__ . '/includes/bootstrap.php';
 require __DIR__ . '/includes/layout.php';
 require __DIR__ . '/includes/catalog.php';
 
-$featured = catalog_groups(['is_active = 1', 'stock > 0'], [], 'featured', 8);
-
 $weights = db()->query(
     "SELECT weight, COUNT(DISTINCT group_slug) AS n FROM products WHERE is_active = 1 AND stock > 0 AND category = 'yarn' AND weight <> '' GROUP BY weight"
 )->fetchAll(PDO::FETCH_KEY_PAIR);
 
 $inStock = (int)db()->query("SELECT COUNT(DISTINCT group_slug) FROM products WHERE is_active = 1 AND stock > 0 AND category = 'yarn'")->fetchColumn();
 
-// Photos for the top of the page: yarn only (never books or bags), one per
-// weight with the best-stocked weights first, 4 in total.
-$heroWhere = ['is_active = 1', 'stock > 0', "category = 'yarn'", '(image_url IS NOT NULL OR image IS NOT NULL)'];
-$heroPhotos = [];
-$byWeight = db()->query(
-    "SELECT weight FROM products WHERE is_active = 1 AND stock > 0 AND category = 'yarn' AND weight <> ''
-     AND (image_url IS NOT NULL OR image IS NOT NULL) GROUP BY weight ORDER BY COUNT(DISTINCT group_slug) DESC"
-)->fetchAll(PDO::FETCH_COLUMN);
-foreach ($byWeight as $w) {
-    if (count($heroPhotos) >= 4) {
-        break;
-    }
-    $heroPhotos = array_merge($heroPhotos, catalog_groups([...$heroWhere, 'weight = ?'], [$w], 'featured', 1));
-}
-// Fewer than 4 weights in stock: fill up with other yarn.
-if (count($heroPhotos) < 4) {
-    $taken = array_map(fn($g) => (string)$g['group_slug'], $heroPhotos);
-    $more = catalog_groups($heroWhere, [], 'featured', 4 + count($taken));
-    foreach ($more as $g) {
-        if (count($heroPhotos) < 4 && !in_array((string)$g['group_slug'], $taken, true)) {
-            $heroPhotos[] = $g;
-        }
-    }
-}
+// The hero photos come first: the "In stock now" section skips them when it can.
+$today = date('Y-m-d');
+$heroPhotos = home_hero_photos($today);
+$featured = home_in_stock_groups($today, 8, array_map(fn($g) => (string)$g['group_slug'], $heroPhotos));
 
 $brands = db()->query(
     "SELECT brand, COUNT(DISTINCT group_slug) AS n FROM products WHERE is_active = 1 AND stock > 0 AND brand <> ''
