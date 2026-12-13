@@ -57,6 +57,7 @@ if (!empty($_SESSION['cart_adjusted'])) {
 try {
     $order = create_pending_order($lines);
     $session = create_checkout_session($order, $lines);
+    live_cart_checkout((int)$order['id']);
 } catch (Throwable $ex) {
     error_log('Checkout failed: ' . $ex->getMessage());
     $detail = !empty($_SESSION['admin']) ? ' (Shown to admins only: ' . $ex->getMessage() . ')' : '';

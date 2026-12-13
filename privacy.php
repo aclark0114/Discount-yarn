@@ -24,6 +24,7 @@ page_header('Privacy', 'What ' . $store . ' collects when you shop, and what it 
 
   <h2>Visit stats</h2>
   <p>We count page views, adds to cart and checkouts on our own server to see what shoppers like. We don't store IP addresses. A visitor is an anonymous ID that changes every day, and a rough location (country, state, city) is worked out from the IP address when you arrive, then the IP address is thrown away. These stats are deleted after <?= ACTIVITY_KEEP_DAYS ?> days. Page views from browsers with Do Not Track turned on are not counted.</p>
+  <p>While you shop, the store keeps an anonymous copy of what is in your cart (products and quantities, with no name, email or IP address) so we can see which products people are interested in. It is deleted after <?= LIVE_CART_KEEP_DAYS ?> days.</p>
   <p>The store uses one cookie of its own, a session cookie that holds your cart while you shop. It is removed when you close your browser.</p>
 
   <?php if ($reddit): ?>

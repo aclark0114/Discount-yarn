@@ -4,6 +4,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/live_carts.php';
+
 const CART_MAX_QTY = 99;
 
 function cart_raw(): array
@@ -20,6 +22,7 @@ function cart_set(int $productId, int $qty): void
         $cart[$productId] = min($qty, CART_MAX_QTY);
     }
     $_SESSION['cart'] = $cart;
+    live_cart_save();
 }
 
 function cart_add(int $productId, int $qty): void
@@ -30,6 +33,7 @@ function cart_add(int $productId, int $qty): void
 function cart_clear(): void
 {
     unset($_SESSION['cart']);
+    live_cart_save();
 }
 
 function cart_count(): int
@@ -69,6 +73,7 @@ function cart_lines(): array
     if ($changed || count($kept) !== count($cart)) {
         $_SESSION['cart'] = $kept;
         $_SESSION['cart_adjusted'] = true;
+        live_cart_save();
     }
     return $lines;
 }

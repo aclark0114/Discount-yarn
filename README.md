@@ -169,6 +169,14 @@ How it works:
 - **Privacy:** the IP address is looked up while the page view is recorded and is never stored. Only country, region and city are kept, and they're deleted with the rest of the visitor data after 180 days.
 - **Credit:** IP geolocation by [DB-IP](https://db-ip.com), licensed CC BY 4.0. The credit is shown on the Visitors page.
 
+## Live carts
+
+`/admin/carts.php` (nav: Live carts) shows what shoppers currently have in their carts: carts active now (seen in the last 10 minutes), the last 24 hours, abandoned carts (no activity for 60+ minutes, within 7 days) and carts that became orders. Each row lists the products with photos and quantities, the value at today's prices (hidden, sold out or removed products are called out and not counted), device and rough location. A checkbox reloads the page every 30 seconds.
+
+- **Setup:** run `schema_v12_carts.sql` in phpMyAdmin. Until then the page says so and the store works as before.
+- **How it works:** `live_cart_save()` (includes/live_carts.php) mirrors the session cart whenever it changes; the page-view beacon (`track.php`) refreshes "last seen" at most once a minute; checkout marks the cart "At checkout" and payment marks it "Ordered".
+- **Privacy:** only product ids, quantities, device and country/region are kept, under a random id held in the session. No name, email or IP address. Bots and logged-in admins are skipped. Rows are deleted 14 days after their last change by `cron/expire_pending.php`.
+
 ## Adding inventory
 
 - One at a time: `/admin/` > Add product. Photos can be JPG, PNG or WebP up to 8 MB.

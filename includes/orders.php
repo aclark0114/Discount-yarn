@@ -8,6 +8,7 @@ require_once __DIR__ . '/stripe.php';
 require_once __DIR__ . '/postmark.php';
 require_once __DIR__ . '/shopify_sync.php';
 require_once __DIR__ . '/reddit.php';
+require_once __DIR__ . '/live_carts.php';
 
 // Tags every Checkout Session so the webhook can ignore the Leafwood
 // account's other payments.
@@ -234,6 +235,7 @@ function fulfill_from_session(array $session): ?array
     }
 
     $order = order_by_id((int)$order['id']);
+    live_cart_mark_ordered((int)$order['id']);
     try {
         send_order_confirmation($order);
     } catch (Throwable $ex) {

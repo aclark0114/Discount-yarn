@@ -54,3 +54,5 @@ activity_log('view', [
     'utm_medium'    => $tag('utm_medium'),
     'utm_campaign'  => $tag('utm_campaign'),
 ]);
+require_once __DIR__ . '/includes/cart.php';
+live_cart_touch();

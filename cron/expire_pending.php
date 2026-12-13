@@ -17,3 +17,6 @@ echo $st->rowCount() . " pending orders expired\n";
 
 require __DIR__ . '/../includes/activity.php';
 echo activity_prune() . " visitor events older than " . ACTIVITY_KEEP_DAYS . " days removed\n";
+
+require __DIR__ . '/../includes/live_carts.php';
+echo live_cart_prune() . " live carts older than " . LIVE_CART_KEEP_DAYS . " days removed\n";
