@@ -9,10 +9,12 @@ $weights = db()->query(
 
 $inStock = (int)db()->query("SELECT COUNT(DISTINCT group_slug) FROM products WHERE is_active = 1 AND stock > 0 AND category = 'yarn'")->fetchColumn();
 
-// The hero photos come first: the "In stock now" section skips them when it can.
-$today = date('Y-m-d');
-$heroPhotos = home_hero_photos($today);
-$featured = home_in_stock_groups($today, 8, array_map(fn($g) => (string)$g['group_slug'], $heroPhotos));
+// A new mix on every page load. The hero photos come first: the "In stock
+// now" section skips them when it can. (Pass date('Y-m-d') instead of a
+// random seed to rotate once a day.)
+$seed = bin2hex(random_bytes(8));
+$heroPhotos = home_hero_photos($seed);
+$featured = home_in_stock_groups($seed, 8, array_map(fn($g) => (string)$g['group_slug'], $heroPhotos));
 
 $brands = db()->query(
     "SELECT brand, COUNT(DISTINCT group_slug) AS n FROM products WHERE is_active = 1 AND stock > 0 AND brand <> ''
