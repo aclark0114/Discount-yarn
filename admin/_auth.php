@@ -32,7 +32,7 @@ function admin_header(string $title): void
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title><?= e($title) ?> | <?= $store ?> admin</title>
-<link rel="stylesheet" href="/assets/admin.css?v=17">
+<link rel="stylesheet" href="/assets/admin.css?v=18">
 </head>
 <body>
 <header class="admin-bar">
@@ -43,6 +43,7 @@ function admin_header(string $title): void
     <a href="/admin/import.php">CSV import</a>
     <a href="/admin/hide.php">Hide products</a>
     <a href="/admin/orders.php">Orders</a>
+    <a href="/admin/picklist.php">Pick list</a>
     <a href="/admin/carts.php">Live carts</a>
     <a href="/admin/visitors.php">Visitors</a>
     <a href="/admin/email.php">Email</a>

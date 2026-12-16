@@ -17,7 +17,7 @@ $orders = $st->fetchAll();
 
 admin_header('Orders');
 ?>
-<div class="head"><h1>Orders</h1></div>
+<div class="head"><h1>Orders</h1><p><a href="/admin/picklist.php">Print pick list</a></p></div>
 <nav class="tabs">
   <?php foreach ($statuses as $k => $label): ?>
     <a href="/admin/orders.php?status=<?= $k ?>"<?= $k === $status ? ' aria-current="page"' : '' ?>><?= e($label) ?></a>

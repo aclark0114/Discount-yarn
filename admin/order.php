@@ -110,6 +110,9 @@ admin_header('Order #' . strtoupper($order['public_id']));
   <section>
     <h2>Ship to</h2>
     <p class="address"><?= nl2br(e($order['shipping_address'] ?: 'Not provided yet')) ?></p>
+    <?php if (in_array($order['status'], ['paid', 'shipped'], true)): ?>
+      <p><a href="/admin/picklist.php?ids=<?= $id ?>">Print packing slip</a></p>
+    <?php endif; ?>
     <p><?= e($order['email']) ?></p>
     <?php if ($order['stripe_payment_intent']): ?>
       <p><a href="https://dashboard.stripe.com/payments/<?= e(rawurlencode($order['stripe_payment_intent'])) ?>" target="_blank" rel="noopener">Open payment in Stripe</a></p>

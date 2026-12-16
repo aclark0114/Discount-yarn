@@ -177,6 +177,10 @@ How it works:
 - **How it works:** `live_cart_save()` (includes/live_carts.php) mirrors the session cart whenever it changes; the page-view beacon (`track.php`) refreshes "last seen" at most once a minute; checkout marks the cart "At checkout" and payment marks it "Ordered".
 - **Privacy:** only product ids, quantities, device and country/region are kept, under a random id held in the session. No name, email or IP address. Bots and logged-in admins are skipped. Rows are deleted 14 days after their last change by `cron/expire_pending.php`.
 
+## Pick list
+
+`/admin/picklist.php` (nav: Pick list, also "Print pick list" on the Orders page) is a printable sheet for every paid order that is not yet shipped, oldest first. The first part combines all items into one tick-box list sorted by brand, name and colorway, with photo, SKU, total quantity and which orders need each item. After it come packing slips, one per order, with the ship-to address, tick-box items, admin notes and a "Check stock" flag for oversold orders. Prices are off by default; "Show prices" on the screen adds them. Use Print (US Letter or A4); slips start on their own page unless that option is unchecked. `?ids=1,2` prints just those orders, and "Print packing slip" on an order page does this for one. Ticking boxes on screen is only a visual aid and changes nothing; use Mark as shipped on the order page to fulfil.
+
 ## Adding inventory
 
 - One at a time: `/admin/` > Add product. Photos can be JPG, PNG or WebP up to 8 MB.
