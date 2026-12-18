@@ -95,6 +95,42 @@ return [
         'capi_test_mode' => false,
     ],
 
+    // Shipping labels through Shippo (see README, Shipping labels). Off while
+    // api_token is blank. api_token is a SECRET (Shippo > Settings > API).
+    // A token starting shippo_test_ makes free test labels that can't be
+    // mailed; use it first, then switch to the live token.
+    'shippo' => [
+        'api_token'    => '',
+        'label_format' => 'PDF_4x6',   // 4x6 thermal labels; 'PDF' for US Letter paper
+        // Printed as the return address on every label.
+        'from' => [
+            'name'    => '',
+            'company' => 'Discount Yarn',
+            'street1' => '',
+            'street2' => '',
+            'city'    => '',
+            'state'   => 'CT',
+            'zip'     => '',
+            'country' => 'US',
+            'phone'   => '',   // some carriers require one
+            'email'   => '',
+        ],
+        // Package presets on the label form: inches, and the empty box weight in
+        // ounces (added to the yarn weight). The weights are estimates: weigh an
+        // empty box and update. Add or remove presets as needed.
+        'packages' => [
+            'box_s'  => ['label' => 'Box 8 x 6 x 4 in',  'length' => 8,  'width' => 6, 'height' => 4, 'weight_oz' => 4],
+            'box_m'  => ['label' => 'Box 9 x 6 x 4 in',  'length' => 9,  'width' => 6, 'height' => 4, 'weight_oz' => 4.5],
+            'box_l'  => ['label' => 'Box 10 x 7 x 5 in', 'length' => 10, 'width' => 7, 'height' => 5, 'weight_oz' => 6],
+            'box_xl' => ['label' => 'Box 11 x 6 x 6 in', 'length' => 11, 'width' => 6, 'height' => 6, 'weight_oz' => 7],
+        ],
+        'default_package'     => 'box_s',
+        // Used for the parcel weight when a product has no grams per skein.
+        'default_skein_grams' => 100,
+        // Optional: Shippo service level tokens to highlight, e.g. ['usps_ground_advantage'].
+        'preferred_services'  => [],
+    ],
+
     // Shipping (US only to start). Amounts in cents.
     'shipping' => [
         'countries'        => ['US'],

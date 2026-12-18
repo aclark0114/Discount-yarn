@@ -179,7 +179,51 @@ How it works:
 
 ## Pick list
 
-`/admin/picklist.php` (nav: Pick list, also "Print pick list" on the Orders page) is a printable sheet for every paid order that is not yet shipped, oldest first. The first part combines all items into one tick-box list sorted by brand, name and colorway, with photo, SKU, total quantity and which orders need each item. After it come packing slips, one per order, with the ship-to address, tick-box items, admin notes and a "Check stock" flag for oversold orders. Prices are off by default; "Show prices" on the screen adds them. Use Print (US Letter or A4); slips start on their own page unless that option is unchecked. `?ids=1,2` prints just those orders, and "Print packing slip" on an order page does this for one. Ticking boxes on screen is only a visual aid and changes nothing; use Mark as shipped on the order page to fulfil.
+`/admin/picklist.php` (nav: Pick list, also "Print pick list" on the Orders page) is a printable sheet for every paid order that is not yet shipped, oldest first. The first part combines all items into one tick-box list sorted by brand, name and colorway, with photo, SKU, total quantity and which orders need each item. After it come packing slips, one per order, with the ship-to address, tick-box items, admin notes and a "Check stock" flag for oversold orders. Prices are off by default; "Show prices" on the screen adds them. Use Print (US Letter or A4); slips start on their own page unless that option is unchecked. On a tablet, tap a row to tick it: ticked rows grey out, the top shows "3 of 8 picked", and ticks are remembered in that browser (they survive a reload or the iPad sleeping) for the same set of orders until you use Clear ticks. `?ids=1,2` prints just those orders, and "Print packing slip" on an order page does this for one. Ticking boxes on screen is only a visual aid and changes no order; use Mark as shipped (or buy a label) on the order page to fulfil.
+
+## Shipping labels (Shippo)
+
+Buy USPS, UPS and other carrier labels from the order page, without leaving admin. Off until a Shippo API token is in the config.
+
+**On an order** (`/admin/order.php`, paid orders, section "Shipping label"):
+1. Pick the box. The weight fills in from the yarn (each product's grams per skein, or `default_skein_grams` when a product has none) plus the empty box weight. Change it if you weigh the parcel.
+2. Check the ship-to fields. Orders paid after `schema_v13` is run have the address in separate fields from Stripe; older orders are read from the address text, so check them. Corrections are saved on the order for its label; the "Ship to" address the customer entered stays as it was.
+3. **Get rates** lists the carriers' prices, cheapest first (services in `preferred_services` are marked Preferred). Rates are good for about 10 minutes.
+4. **Buy this label**, then confirm ("Buy USPS Ground Advantage for $4.87? This charges your Shippo account."). The store saves the label and tracking number and marks the order shipped the same way "Mark as shipped" does, and emails the customer the tracking number and a tracking link (untick "Email the customer" to skip).
+5. **Print label** opens the PDF in a new tab.
+
+- **Never twice:** an order with a label can't buy another, and a lock on the order stops two clicks (or two browser tabs) from buying two labels. If Shippo can't be reached mid-purchase, the order stays locked and the page tells you to check Shippo > Transactions before clearing it.
+- **Void label** asks Shippo for a refund of an unused label. Refunds are reviewed by the carrier and can take a couple of weeks; the status shows "Void requested". After voiding you can buy a replacement (the old label is noted in the order notes).
+- **Pick list and Orders:** each packing slip shows whether the order has a label, with a link to it, and the Orders list shows a "Label" badge.
+
+Setup:
+1. Create an account at goshippo.com and add a payment method (Shippo bills the postage to it).
+2. In Shippo, open **Settings > API** (sometimes under Settings > Advanced > API) and generate a **test token** (starts `shippo_test_`) and a **live token** (starts `shippo_live_`). Tokens are secrets: put them only in the server config, never in the repo, email or chat.
+3. Add to the server config (see `config.sample.php`; placeholders shown):
+   ```php
+   'shippo' => [
+       'api_token'    => 'shippo_test_...',
+       'label_format' => 'PDF_4x6',      // or 'PDF' for US Letter paper
+       'from' => ['name' => 'Your name', 'company' => 'Discount Yarn', 'street1' => '...', 'street2' => '',
+                  'city' => '...', 'state' => 'CT', 'zip' => '...', 'country' => 'US', 'phone' => '...', 'email' => '...'],
+       'packages' => [
+           'box_s'  => ['label' => 'Box 8 x 6 x 4 in',  'length' => 8,  'width' => 6, 'height' => 4, 'weight_oz' => 4],
+           'box_m'  => ['label' => 'Box 9 x 6 x 4 in',  'length' => 9,  'width' => 6, 'height' => 4, 'weight_oz' => 4.5],
+           'box_l'  => ['label' => 'Box 10 x 7 x 5 in', 'length' => 10, 'width' => 7, 'height' => 5, 'weight_oz' => 6],
+           'box_xl' => ['label' => 'Box 11 x 6 x 6 in', 'length' => 11, 'width' => 6, 'height' => 6, 'weight_oz' => 7],
+       ],
+       'default_package'     => 'box_s',
+       'default_skein_grams' => 100,
+       'preferred_services'  => ['usps_ground_advantage'],
+   ],
+   ```
+   The box weights are estimates: weigh an empty box of each size and update `weight_oz`.
+4. Run `schema_v13_shipping.sql` in phpMyAdmin. Until then the order page says so and everything else works as before.
+5. Deploy (Update from Remote, Deploy HEAD Commit).
+6. With the **test** token, open a paid order, get rates and buy a label. The page says "Test label, not valid for shipping"; nothing is charged. Note that this marks the order shipped and emails the customer, so use a test order (or untick "Email the customer" and fix the order status afterwards).
+7. Switch `api_token` to the **live** token. Labels are now real and charged to your Shippo account.
+
+Possible next step: buy labels for several orders at once from the pick list.
 
 ## Adding inventory
 
@@ -238,7 +282,7 @@ Setup:
    - **If checkout can't start:** shoppers see a generic message. A logged-in admin sees Stripe's exact error in the same message, and it's also written to the server's error_log.
 2. When Stripe reports payment, `webhook.php` (or the thank-you page, if it lands first) marks the order `paid`, subtracts stock and emails the shopper and `owner_email`. Duplicate Stripe events are ignored.
 3. If two people buy the last skein at the same moment, the order is flagged **oversold** in admin and in the owner email so you can refund the short item in Stripe.
-4. In admin, open the order, add tracking, and click Mark as shipped to email the shopper.
+4. In admin, open the order and either buy a label (Shipping labels, above) or add tracking and click Mark as shipped. Both email the shopper.
 
 ## Security notes
 

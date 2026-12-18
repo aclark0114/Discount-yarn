@@ -48,6 +48,9 @@ if ($orders) {
     }
 }
 
+// Label status on each slip once Shippo is set up (schema_v13 run, token set).
+$labels = shippo_enabled() && shippo_columns_ready();
+
 function picklist_ref(array $o): string
 {
     return '#' . strtoupper(substr((string)$o['public_id'], 0, 8));
@@ -76,13 +79,22 @@ foreach ($orders as $o) {
                 'sku'     => (string)$it['sku'],
                 'qty'     => 0,
                 'orders'  => [],
+                'ids'     => [],
             ];
         }
         $q = (int)$it['quantity'];
         $pick[$key]['qty'] += $q;
         $pick[$key]['orders'][] = [picklist_ref($o), $q, (bool)$o['oversold']];
+        $pick[$key]['ids'][(int)$o['id']] = (int)$o['id'];
         $totalSkeins += $q;
     }
+}
+// Tick keys for the remembered ticks (browser storage): the item plus the
+// orders it belongs to, so a different batch of orders starts unticked.
+foreach ($pick as $key => $row) {
+    $ids = array_values($row['ids']);
+    sort($ids);
+    $pick[$key]['tick'] = $key . ':' . implode('-', $ids);
 }
 uasort($pick, fn($a, $b) => strcasecmp($a['brand'], $b['brand']) ?: strcasecmp($a['name'], $b['name']) ?: strcasecmp($a['color'], $b['color']));
 
@@ -116,11 +128,22 @@ admin_header('Pick list');
   <h2 class="pl-title">Pick list</h2>
   <p class="pl-sub"><?= e($summary) ?></p>
   <p class="pl-totals"><strong><?= count($pick) ?></strong> different <?= count($pick) === 1 ? 'item' : 'items' ?>, <strong><?= (int)$totalSkeins ?></strong> <?= $totalSkeins === 1 ? 'skein' : 'skeins' ?> in total</p>
+  <div class="pl-progress-row">
+    <p class="pl-progress" id="pl-progress" aria-live="polite"><strong>0</strong> of <?= count($pick) ?> picked</p>
+    <div class="no-print pl-clear">
+      <button type="button" class="secondary" id="pl-clear">Clear ticks</button>
+      <div class="pl-clear-confirm" id="pl-clear-confirm" hidden>
+        <span>Clear every tick on this pick list and its packing slips?</span>
+        <button type="button" id="pl-clear-yes" class="danger">Yes, clear</button>
+        <button type="button" id="pl-clear-no" class="secondary">Cancel</button>
+      </div>
+    </div>
+  </div>
   <table class="pl-table">
     <thead><tr><th class="pl-tick"><span class="sr-only">Pulled</span></th><th>Photo</th><th>Item</th><th class="pl-num">Qty</th><th>Orders</th></tr></thead>
     <tbody>
     <?php foreach ($pick as $row): ?>
-      <tr>
+      <tr class="pl-row pl-pick" data-tick="<?= e('pick:' . $row['tick']) ?>">
         <td class="pl-tick"><input type="checkbox" class="pl-box" aria-label="Pulled <?= e($row['name']) ?>"></td>
         <td class="pl-photo"><?= picklist_thumb($row['product'], $row['name']) ?></td>
         <td>
@@ -150,7 +173,19 @@ admin_header('Pick list');
         <h3 class="pl-slip-ref">Order <?= e(picklist_ref($o)) ?></h3>
         <p>Paid <?= $o['paid_at'] ? e(date('M j, Y g:ia', strtotime($o['paid_at']))) : 'date unknown' ?><?= $o['status'] === 'shipped' ? ' (already shipped)' : '' ?></p>
       </div>
-      <p class="pl-slip-count"><strong><?= (int)$count ?></strong> <?= $count === 1 ? 'skein' : 'skeins' ?></p>
+      <div class="pl-slip-side">
+        <p class="pl-slip-count"><strong><?= (int)$count ?></strong> <?= $count === 1 ? 'skein' : 'skeins' ?></p>
+        <?php if ($labels): ?>
+          <p class="pl-label<?= $o['label_transaction_id'] && $o['label_status'] === 'purchased' ? ' has-label' : '' ?>">
+            <?php if ($o['label_transaction_id'] && $o['label_status'] === 'purchased'): ?>
+              Label: <?= e(trim($o['label_carrier'] . ' ' . $o['label_service'])) ?><?= (int)$o['label_test'] ? ' (test)' : '' ?>
+            <?php else: ?>
+              <?= $o['label_transaction_id'] ? 'Label voided' : 'No label yet' ?>
+            <?php endif; ?>
+            <a class="no-print" href="/admin/order.php?id=<?= (int)$o['id'] ?>#label"><?= $o['label_transaction_id'] && $o['label_status'] === 'purchased' ? 'Open label' : 'Buy label' ?></a>
+          </p>
+        <?php endif; ?>
+      </div>
     </header>
     <?php if ($o['oversold']): ?>
       <p class="pl-flag">Check stock: this order was oversold</p>
@@ -167,7 +202,7 @@ admin_header('Pick list');
         $p = $pid && isset($productsById[$pid]) ? $productsById[$pid] : null;
         $label = $p ? $p['name'] . ($p['colorway'] !== '' ? ' (' . $p['colorway'] . ')' : '') : $it['name'];
       ?>
-        <tr>
+        <tr class="pl-row" data-tick="<?= e('slip:' . (int)$o['id'] . ':' . (int)$it['id']) ?>">
           <td class="pl-tick"><input type="checkbox" class="pl-box" aria-label="Packed <?= e($it['name']) ?>"></td>
           <td class="pl-photo"><?= picklist_thumb($p, $it['name']) ?></td>
           <td><strong><?= e($label) ?></strong><small><?= e(implode(' · ', array_filter([$p['brand'] ?? '', 'SKU ' . $it['sku']]))) ?></small></td>
@@ -210,6 +245,52 @@ admin_header('Pick list');
   sep.addEventListener('change', function () { store('pl_sep', sep.checked ? '1' : '0'); apply(); });
   document.getElementById('pl-print').addEventListener('click', function () { window.print(); });
   apply();
+
+  // Ticks: tapping a row ticks it, ticked rows grey out, and ticks are kept
+  // in this browser (keyed by item and orders) until cleared.
+  var KEY = 'pl_ticks', KEEP = 30 * 86400000;
+  var ticks = {};
+  try { ticks = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { ticks = {}; }
+  var rows = Array.prototype.slice.call(root.querySelectorAll('tr.pl-row'));
+  var pickRows = rows.filter(function (r) { return r.classList.contains('pl-pick'); });
+  var progress = document.getElementById('pl-progress');
+  function save() {
+    var now = Date.now();
+    Object.keys(ticks).forEach(function (k) { if (now - ticks[k] > KEEP) { delete ticks[k]; } });
+    try { localStorage.setItem(KEY, JSON.stringify(ticks)); } catch (e) {}
+  }
+  function paint(row) {
+    var box = row.querySelector('.pl-box');
+    row.classList.toggle('picked', box.checked);
+  }
+  function count() {
+    var n = pickRows.filter(function (r) { return r.querySelector('.pl-box').checked; }).length;
+    progress.innerHTML = '<strong>' + n + '</strong> of ' + pickRows.length + ' picked' + (n === pickRows.length && n > 0 ? ': all done' : '');
+  }
+  rows.forEach(function (row) {
+    var box = row.querySelector('.pl-box');
+    box.checked = !!ticks[row.getAttribute('data-tick')];
+    paint(row);
+    box.addEventListener('change', function () {
+      var k = row.getAttribute('data-tick');
+      if (box.checked) { ticks[k] = Date.now(); } else { delete ticks[k]; }
+      save(); paint(row); count();
+    });
+    row.addEventListener('click', function (ev) {
+      if (ev.target.closest('a, input, button, label')) { return; }
+      box.checked = !box.checked;
+      box.dispatchEvent(new Event('change'));
+    });
+  });
+  count();
+  var clear = document.getElementById('pl-clear'), conf = document.getElementById('pl-clear-confirm');
+  clear.addEventListener('click', function () { conf.hidden = false; clear.hidden = true; });
+  document.getElementById('pl-clear-no').addEventListener('click', function () { conf.hidden = true; clear.hidden = false; });
+  document.getElementById('pl-clear-yes').addEventListener('click', function () {
+    rows.forEach(function (row) { delete ticks[row.getAttribute('data-tick')]; row.querySelector('.pl-box').checked = false; paint(row); });
+    save(); count();
+    conf.hidden = true; clear.hidden = false;
+  });
 })();
 </script>
 <?php endif; ?>

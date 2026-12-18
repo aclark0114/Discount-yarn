@@ -9,6 +9,7 @@ require_once __DIR__ . '/postmark.php';
 require_once __DIR__ . '/shopify_sync.php';
 require_once __DIR__ . '/reddit.php';
 require_once __DIR__ . '/live_carts.php';
+require_once __DIR__ . '/shippo.php';
 
 // Tags every Checkout Session so the webhook can ignore the Leafwood
 // account's other payments.
@@ -161,6 +162,8 @@ function fulfill_from_session(array $session): ?array
     }
     $pdo = db();
     $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+    // Checked before the transaction: the separate address fields (schema_v13).
+    $structured = shippo_columns_ready();
 
     $pdo->beginTransaction();
     try {
@@ -228,6 +231,9 @@ function fulfill_from_session(array $session): ?array
             date('Y-m-d H:i:s'),
             (int)$order['id'],
         ]);
+        if ($structured && is_array($ship)) {
+            shippo_save_order_address((int)$order['id'], shippo_address_from_stripe($ship, $customer));
+        }
         $pdo->commit();
     } catch (Throwable $ex) {
         $pdo->rollBack();
@@ -251,6 +257,36 @@ function fulfill_from_session(array $session): ?array
     // Only reached the first time the order is paid. Never throws.
     reddit_report_purchase($order);
     return order_by_id((int)$order['id']);
+}
+
+// Marks a paid order shipped: the one path used by both "Mark as shipped"
+// and a bought Shippo label. Saves the tracking number (and the notes when
+// given), records the Shopify stock as handled by hand when the store can't
+// push it, and emails the customer when $notify is set. Returns the message
+// for the admin, or '' when the order was not paid.
+function order_mark_shipped(int $id, string $tracking, ?string $notes, bool $notify, ?string $trackingUrl = null): string
+{
+    $sql = "UPDATE orders SET status = 'shipped', shipped_at = ?, tracking_number = ?" . ($notes !== null ? ', admin_notes = ?' : '') . " WHERE id = ? AND status = 'paid'";
+    $args = [date('Y-m-d H:i:s'), $tracking];
+    if ($notes !== null) {
+        $args[] = $notes;
+    }
+    $args[] = $id;
+    $st = db()->prepare($sql);
+    $st->execute($args);
+    if ($st->rowCount() !== 1) {
+        return '';
+    }
+    if (!shopify_can_push_stock()) {
+        shopify_mark_handled_by_hand($id);
+    }
+    $sent = '';
+    if ($notify) {
+        $sent = send_shipping_notice(order_by_id($id), $trackingUrl)
+            ? ' Shipping email sent.'
+            : ' The shipping email did not send. Check the Postmark settings and error_log.';
+    }
+    return 'Marked as shipped.' . $sent;
 }
 
 function expire_from_session(array $session): void

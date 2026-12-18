@@ -32,7 +32,7 @@ admin_header('Orders');
   <tbody>
   <?php foreach ($orders as $o): ?>
     <tr>
-      <td><a href="/admin/order.php?id=<?= (int)$o['id'] ?>">#<?= e(strtoupper($o['public_id'])) ?></a><?= $o['oversold'] ? ' <span class="flag">oversold</span>' : '' ?></td>
+      <td><a href="/admin/order.php?id=<?= (int)$o['id'] ?>">#<?= e(strtoupper($o['public_id'])) ?></a><?= $o['oversold'] ? ' <span class="flag">oversold</span>' : '' ?><?php if (!empty($o['label_transaction_id']) && ($o['label_status'] ?? '') === 'purchased'): ?> <span class="badge" title="<?= e(trim($o['label_carrier'] . ' label' . ((int)$o['label_test'] ? ', test only' : ''))) ?>"><?= (int)$o['label_test'] ? 'Test label' : 'Label' ?></span><?php endif; ?></td>
       <td><?= e(date('M j, g:ia', strtotime($o['paid_at'] ?? $o['created_at']))) ?></td>
       <td><?= e($o['name'] ?: 'Not given') ?><br><small><?= e($o['email']) ?></small></td>
       <td><?= (int)$o['skeins'] ?></td>

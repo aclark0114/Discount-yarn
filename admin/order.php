@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/_auth.php';
 require __DIR__ . '/../includes/orders.php';
+require __DIR__ . '/../includes/shippo_admin.php';
 
 $id = (int)($_GET['id'] ?? 0);
 $order = order_by_id($id);
@@ -17,21 +18,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             : 'Shopify stock not updated: ' . ((string)(order_by_id($id)['inventory_push_error'] ?? '') ?: 'nothing to push.'));
         redirect('/admin/order.php?id=' . $id);
     }
+    if (isset($_POST['label_action'])) {
+        shippo_admin_post($order, (string)$_POST['label_action']);
+        redirect('/admin/order.php?id=' . $id . '#label');
+    }
     $notes = trim((string)($_POST['admin_notes'] ?? ''));
     $tracking = trim((string)($_POST['tracking_number'] ?? ''));
     if (isset($_POST['ship']) && $order['status'] === 'paid') {
-        db()->prepare("UPDATE orders SET status = 'shipped', shipped_at = ?, tracking_number = ?, admin_notes = ? WHERE id = ?")
-            ->execute([date('Y-m-d H:i:s'), $tracking, $notes, $id]);
-        if (!shopify_can_push_stock()) {
-            shopify_mark_handled_by_hand($id);
-        }
-        $sent = '';
-        if (!empty($_POST['notify'])) {
-            $sent = send_shipping_notice(order_by_id($id))
-                ? ' Shipping email sent.'
-                : ' The shipping email did not send. Check the Postmark settings and error_log.';
-        }
-        flash('Marked as shipped.' . $sent);
+        flash(order_mark_shipped($id, $tracking, $notes, !empty($_POST['notify'])) ?: 'Saved.');
     } else {
         db()->prepare('UPDATE orders SET tracking_number = ?, admin_notes = ? WHERE id = ?')->execute([$tracking, $notes, $id]);
         flash('Saved.');
@@ -119,6 +113,8 @@ admin_header('Order #' . strtoupper($order['public_id']));
     <?php endif; ?>
   </section>
 </div>
+
+<?php shippo_admin_section($order); ?>
 
 <form class="edit" method="post" action="/admin/order.php?id=<?= $id ?>">
   <?= csrf_field() ?>

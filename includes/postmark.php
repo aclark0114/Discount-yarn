@@ -240,13 +240,23 @@ function send_order_owner_notice(array $order): bool
     return postmark_send($owner, 'New order #' . $ref . ' (' . money((int)$order['total_cents']) . ') for ' . trim((string)$order['name']), $html, $text, 'order-owner', (string)$order['email'] ?: null);
 }
 
-function send_shipping_notice(array $order): bool
+// $trackingUrl (optional) is the carrier's tracking page, e.g. from a Shippo
+// label. Without it the email shows just the tracking number, as before.
+function send_shipping_notice(array $order, ?string $trackingUrl = null): bool
 {
     $ref = strtoupper($order['public_id']);
     $name = trim((string)$order['name']) ?: 'there';
     $tracking = trim((string)$order['tracking_number']);
+    $trackingUrl = trim((string)$trackingUrl);
+    if (!preg_match('#^https?://#i', $trackingUrl)) {
+        $trackingUrl = '';
+    }
     $trackHtml = $tracking !== '' ? '<p>Tracking number: <strong>' . e($tracking) . '</strong></p>' : '';
     $trackText = $tracking !== '' ? "Tracking number: $tracking\n" : '';
+    if ($trackingUrl !== '') {
+        $trackHtml .= '<p><a href="' . e($trackingUrl) . '">Track your package</a></p>';
+        $trackText .= "Track your package: $trackingUrl\n";
+    }
     $html = email_wrap('Your yarn is on its way',
         '<p>Hi ' . e($name) . ', order <strong>#' . e($ref) . '</strong> has shipped.</p>' . $trackHtml);
     return postmark_send((string)$order['email'], 'Order #' . $ref . ' has shipped', $html,
