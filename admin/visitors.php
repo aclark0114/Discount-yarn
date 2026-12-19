@@ -64,7 +64,12 @@ try {
         $cities    = $all("SELECT city, region, country, COUNT(DISTINCT visitor) AS v FROM site_events
                            WHERE event = 'view' AND city IS NOT NULL AND created_at >= ? GROUP BY city, region, country ORDER BY v DESC LIMIT 10", [$since]);
     }
-    $orders    = $all("SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS total FROM orders WHERE status IN ('paid', 'shipped') AND paid_at >= ?", [$since])[0];
+    try {
+        // Net of refunds made in admin (schema_v14).
+        $orders = $all("SELECT COUNT(*) AS n, COALESCE(SUM(CAST(total_cents AS SIGNED) - refunded_cents), 0) AS total FROM orders WHERE status IN ('paid', 'shipped') AND paid_at >= ?", [$since])[0];
+    } catch (PDOException $ex) {
+        $orders = $all("SELECT COUNT(*) AS n, COALESCE(SUM(total_cents), 0) AS total FROM orders WHERE status IN ('paid', 'shipped') AND paid_at >= ?", [$since])[0];
+    }
     $error = '';
 } catch (PDOException $ex) {
     $error = 'Visitor tracking isn\'t set up yet. Run schema_v5_visitors.sql in phpMyAdmin.';

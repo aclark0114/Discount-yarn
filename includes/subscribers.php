@@ -99,7 +99,7 @@ function send_confirmation(string $email, string $firstName, string $token, stri
         '<p>' . e($hi) . '</p><p>' . e($intro) . '</p>'
         . '<p><a href="' . e($link) . '" style="display:inline-block;background:#2f5d50;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none">Yes, add me to the list</a></p>'
         . '<p style="font-size:13px;color:#7a6f66">If you didn\'t ask for this, ignore this email and you won\'t hear from us again.</p>');
-    $text = "$hi\n\n$intro\n\nConfirm here: $link\n\nIf you didn't ask for this, ignore this email and you won't hear from us again.";
+    $text = "$hi\n\n$intro\n\nConfirm here: $link\n\nIf you didn't ask for this, ignore this email and you won't hear from us again." . email_signature_text();
     [$html, $text] = email_with_utm($html, $text, 'list-confirm', $source === 'invite' ? 'invite' : 'signup');
     return postmark_send($email, 'Please confirm your email for ' . $store, $html, $text, 'list-confirm');
 }

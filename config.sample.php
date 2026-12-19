@@ -40,6 +40,10 @@ return [
     'timezone'      => 'America/New_York',           // times in admin, emails and visitor stats
     'support_email' => 'hello@discount-yarn.com',         // shown to shoppers, reply-to on emails
     'owner_email'   => 'orders@discount-yarn.com',        // gets a copy of every new order
+    // Optional: the signature under customer emails. name signs contact and
+    // refund emails ("Warmly, <name>"); blank means "The Discount Yarn team".
+    // phone is shown next to the website and support email when set.
+    // 'email_signature' => ['name' => '', 'phone' => ''],
     // Postal address printed in every email blast (required by US law, CAN-SPAM).
     'mailing_address' => '',
 

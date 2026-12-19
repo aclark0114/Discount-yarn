@@ -18,7 +18,7 @@ A small PHP + MySQL yarn shop for GoDaddy cPanel. Shoppers browse, fill a cart, 
 | `includes/geoip.php`, `cron/geo_update.php` | Visitor locations: a small reader for the DB-IP city database, and the monthly download of it |
 | `cron/shopify_sync.php`, `includes/shopify_sync.php` | Copies the Shopify catalog into the products table (every 15 minutes) |
 | `includes/shopify.php`, `cron/shopify_check.php`, `admin/shopify.php` | Shopify login, token caching, connection test, Sync now |
-| `schema.sql`, `schema_v2_shopify.sql`, `schema_v3_pricing_groups.sql`, `schema_v4_images.sql`, `schema_v5_visitors.sql`, `schema_v6_categories.sql`, `schema_v7_email.sql`, `schema_v8_consent.sql`, `schema_v9_hide.sql`, `schema_v10_geo.sql`, `schema_v11_reddit.sql` | Database tables, run once each in phpMyAdmin, in order |
+| `schema.sql`, `schema_v2_shopify.sql`, `schema_v3_pricing_groups.sql`, `schema_v4_images.sql`, `schema_v5_visitors.sql`, `schema_v6_categories.sql`, `schema_v7_email.sql`, `schema_v8_consent.sql`, `schema_v9_hide.sql`, `schema_v10_geo.sql`, `schema_v11_reddit.sql`, `schema_v12_carts.sql`, `schema_v13_shipping.sql`, `schema_v14_order_admin.sql` | Database tables, run once each in phpMyAdmin, in order |
 | `admin/pricing.php`, `includes/pricing.php` | Discount tiers for Shopify yarn |
 | `includes/catalog.php` | Grouped catalog: one card and one page per product, with a colorway picker |
 | `config.sample.php` | Template for `config.php` (server only, never committed) |
@@ -225,6 +225,39 @@ Setup:
 
 Possible next step: buy labels for several orders at once from the pick list.
 
+## Contacting customers
+
+Each order page has a **Contact customer** section (orders with an email address).
+
+1. Run `schema_v14_order_admin.sql` in phpMyAdmin once (it also turns on Refunds below).
+2. Pick a starting text: "An item is out of stock", "Shipping delay", "Question about your order" or "Blank". Replace anything in [brackets], such as [item name].
+3. **Preview email** shows the exact email, then **Send email** sends it through Postmark to the order's email. Replies go to `support_email`. Each preview can be sent once, so a double click or a refresh never sends twice.
+4. Every attempt (sent or failed, with a short reason) is listed under "Sent from this page". Refund emails are listed there too.
+
+The store signature (logo, tagline, website and support email) is added to every customer email. Contact and refund emails sign off "Warmly," with `email_signature.name` from the config, or "The Discount Yarn team" when it is blank; `email_signature.phone` adds a phone number. Owner emails (new order, website messages) have no signature. Email blasts keep their own footer.
+
+## Refunds
+
+Paid or shipped orders have a **Refund** section that refunds through Stripe to the card the customer used.
+
+Setup: the store's Stripe key needs permission to refund. With a restricted key (rk_...), go to Stripe > Developers > API keys, edit the key, set **Refunds** to **Write** and save. Admin > Stripe check shows whether the key can read refunds; Write can only be tested by making one. Without it the order page says so and nothing is recorded as refunded. Optional: add `refund.updated`, `refund.failed` and `charge.refund.updated` to the webhook endpoint so a refund Stripe lists as pending is marked refunded or failed later.
+
+How the amount is worked out (always on the server, from the order in the database):
+- **Items**: unit price times the skeins chosen (up to what is not refunded yet), plus shipping if ticked. When the order had sales tax, its share is added on its own line: tax x (items + shipping refunded) / (subtotal + shipping), rounded to the cent and never more than the tax not refunded yet. A refund that takes everything left gets all the remaining tax, so the cents always add up.
+- **Whole order**: everything not refunded yet.
+- **Custom amount**: any amount up to what is left, with a short "what it's for" line the customer sees.
+- Reasons: "Customer request" and "Damaged or wrong item" are sent to Stripe as requested_by_customer; "Item unavailable" and "Other" send no Stripe reason (Stripe only knows duplicate, fraudulent and requested_by_customer).
+
+You review the refund on the page ("Refund $12.76 to the customer's card? This can't be undone.") before it is sent. Each review can be confirmed once, and the refund is saved with its own idempotency key before Stripe is called, so a double click or replay can't refund twice. If Stripe doesn't answer, the page offers "Try again", which is safe for the same reason.
+
+The customer email (on by default) lists what was refunded and says it usually shows up in 5 to 10 business days.
+
+Stock is not changed. "Put refunded items back in stock" adds the skeins back only for products added by hand; Shopify items take their stock from Shopify, so change those in Shopify if the yarn goes back on the shelf.
+
+Fully refunded orders drop out of Orders > To ship and the pick list. On a partly refunded order the pick list and packing slip leave out the refunded skeins (the slip says "Partly refunded: N skeins removed"), and an order with only its shipping left to refund drops off the pick list.
+
+Refunds made in the Stripe Dashboard are not copied into admin: the order page, the Orders badges ("Refunded", "Partly refunded") and the Visitors revenue (which subtracts refunds) only know about refunds made from the order page.
+
 ## Adding inventory
 
 - One at a time: `/admin/` > Add product. Photos can be JPG, PNG or WebP up to 8 MB.
@@ -281,7 +314,7 @@ Setup:
 1. Checkout re-reads prices and stock from the database (never from the browser), saves a `pending` order, and shows Stripe's payment form on `/checkout.php`. If the cart changes before paying, the shopper is sent back to the cart and a fresh checkout starts.
    - **If checkout can't start:** shoppers see a generic message. A logged-in admin sees Stripe's exact error in the same message, and it's also written to the server's error_log.
 2. When Stripe reports payment, `webhook.php` (or the thank-you page, if it lands first) marks the order `paid`, subtracts stock and emails the shopper and `owner_email`. Duplicate Stripe events are ignored.
-3. If two people buy the last skein at the same moment, the order is flagged **oversold** in admin and in the owner email so you can refund the short item in Stripe.
+3. If two people buy the last skein at the same moment, the order is flagged **oversold** in admin and in the owner email so you can email the customer and refund the short item from the order page.
 4. In admin, open the order and either buy a label (Shipping labels, above) or add tracking and click Mark as shipped. Both email the shopper.
 
 ## Security notes

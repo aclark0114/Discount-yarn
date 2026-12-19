@@ -15,6 +15,50 @@ require_once __DIR__ . '/shippo.php';
 // account's other payments.
 const STORE_METADATA_KEY = 'discount-yarn';
 
+// True once schema_v14 (refund columns and order_refunds) has been run.
+// Pages that count or list orders to ship use it to leave out refunded ones.
+function order_refund_columns_ready(): bool
+{
+    static $ready = null;
+    if ($ready === null) {
+        try {
+            db()->query('SELECT o.refund_status, o.refunded_cents, r.items, r.status FROM orders o, order_refunds r WHERE 1 = 0');
+            $ready = true;
+        } catch (Throwable $ex) {
+            $ready = false;
+        }
+    }
+    return $ready;
+}
+
+// SQL to add to a WHERE on orders (alias $alias) that leaves out fully refunded
+// orders, or '' before schema_v14.
+function order_not_fully_refunded_sql(string $alias = ''): string
+{
+    $col = ($alias !== '' ? $alias . '.' : '') . 'refund_status';
+    return order_refund_columns_ready() ? " AND ($col IS NULL OR $col <> 'full')" : '';
+}
+
+// Skeins refunded per order item (refunds made from admin that Stripe
+// accepted or is still answering), as [order_item_id => qty].
+function order_refunded_item_qty(array $orderIds): array
+{
+    if (!$orderIds || !order_refund_columns_ready()) {
+        return [];
+    }
+    $marks = implode(',', array_fill(0, count($orderIds), '?'));
+    $st = db()->prepare("SELECT items FROM order_refunds WHERE order_id IN ($marks) AND status IN ('pending', 'succeeded')");
+    $st->execute(array_values($orderIds));
+    $qty = [];
+    foreach ($st->fetchAll() as $r) {
+        foreach ((array)json_decode((string)$r['items'], true) as $line) {
+            $iid = (int)($line['order_item_id'] ?? 0);
+            $qty[$iid] = ($qty[$iid] ?? 0) + max(0, (int)($line['qty'] ?? 0));
+        }
+    }
+    return $qty;
+}
+
 function order_by_public_id(string $publicId): ?array
 {
     $st = db()->prepare('SELECT * FROM orders WHERE public_id = ?');

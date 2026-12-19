@@ -17,10 +17,10 @@ if (isset($_GET['ids'])) {
 if ($ids) {
     // A chosen subset may include already shipped orders (reprinting a slip).
     $marks = implode(',', array_fill(0, count($ids), '?'));
-    $st = db()->prepare("SELECT * FROM orders WHERE id IN ($marks) AND status IN ('paid', 'shipped') ORDER BY COALESCE(paid_at, created_at) ASC, id ASC");
+    $st = db()->prepare("SELECT * FROM orders WHERE id IN ($marks) AND status IN ('paid', 'shipped')" . order_not_fully_refunded_sql() . " ORDER BY COALESCE(paid_at, created_at) ASC, id ASC");
     $st->execute($ids);
 } else {
-    $st = db()->prepare("SELECT * FROM orders WHERE status = 'paid' ORDER BY COALESCE(paid_at, created_at) ASC, id ASC LIMIT 200");
+    $st = db()->prepare("SELECT * FROM orders WHERE status = 'paid'" . order_not_fully_refunded_sql() . " ORDER BY COALESCE(paid_at, created_at) ASC, id ASC LIMIT 200");
     $st->execute();
 }
 $orders = $st->fetchAll();
@@ -28,15 +28,28 @@ $orders = $st->fetchAll();
 // All items for these orders in one query, all products in a second.
 $itemsByOrder = [];
 $productsById = [];
+$removedByOrder = [];
 if ($orders) {
     $orderIds = array_map(fn($o) => (int)$o['id'], $orders);
     $marks = implode(',', array_fill(0, count($orderIds), '?'));
     $st = db()->prepare("SELECT * FROM order_items WHERE order_id IN ($marks) ORDER BY id");
     $st->execute($orderIds);
     $allItems = $st->fetchAll();
-    foreach ($allItems as $it) {
-        $itemsByOrder[(int)$it['order_id']][] = $it;
+    // Skeins refunded from the order page are not packed: take them off
+    // each line, drop lines that reach 0 and orders with nothing left.
+    $refundedQty = order_refunded_item_qty($orderIds);
+    foreach ($allItems as $i => $it) {
+        $done = min((int)$it['quantity'], $refundedQty[(int)$it['id']] ?? 0);
+        if ($done > 0) {
+            $removedByOrder[(int)$it['order_id']] = ($removedByOrder[(int)$it['order_id']] ?? 0) + $done;
+            $it['quantity'] = (int)$it['quantity'] - $done;
+            $allItems[$i] = $it;
+        }
+        if ((int)$it['quantity'] > 0) {
+            $itemsByOrder[(int)$it['order_id']][] = $it;
+        }
     }
+    $orders = array_values(array_filter($orders, fn($o) => !isset($removedByOrder[(int)$o['id']]) || !empty($itemsByOrder[(int)$o['id']])));
     $pids = array_values(array_unique(array_filter(array_map(fn($it) => (int)($it['product_id'] ?? 0), $allItems))));
     if ($pids) {
         $marks = implode(',', array_fill(0, count($pids), '?'));
@@ -125,7 +138,7 @@ admin_header('Pick list');
 </div>
 
 <?php if (!$orders): ?>
-  <p class="empty no-print"><?= $ids ? 'None of those orders are paid. Nothing to print.' : 'Nothing to ship. All paid orders are marked shipped.' ?></p>
+  <p class="empty no-print"><?= $ids ? 'None of those orders has anything to ship. Nothing to print.' : 'Nothing to ship. All paid orders are marked shipped.' ?></p>
 <?php else: ?>
 <div class="pl-controls no-print">
   <button type="button" id="pl-print">Print</button>
@@ -200,6 +213,9 @@ admin_header('Pick list');
     <?php if ($o['oversold']): ?>
       <p class="pl-flag">Check stock: this order was oversold</p>
     <?php endif; ?>
+    <?php if (!empty($removedByOrder[(int)$o['id']])): $gone = (int)$removedByOrder[(int)$o['id']]; ?>
+      <p class="pl-refunded">Partly refunded: <?= $gone ?> <?= $gone === 1 ? 'skein' : 'skeins' ?> removed</p>
+    <?php endif; ?>
     <div class="pl-ship">
       <h4>Ship to</h4>
       <p><strong><?= e($o['name'] ?: 'Name not given') ?></strong><br><?= nl2br(e($o['shipping_address'] ?: 'Address not provided')) ?></p>
@@ -227,6 +243,7 @@ admin_header('Pick list');
         <tr><td colspan="5">Shipping</td><td class="pl-num"><?= money((int)$o['shipping_cents']) ?></td></tr>
         <?php if ((int)$o['tax_cents']): ?><tr><td colspan="5"><?= e(order_tax_label($o)) ?></td><td class="pl-num"><?= money((int)$o['tax_cents']) ?></td></tr><?php endif; ?>
         <tr><th colspan="5">Total</th><th class="pl-num"><?= money((int)$o['total_cents']) ?></th></tr>
+        <?php if ((int)($o['refunded_cents'] ?? 0) > 0): ?><tr><td colspan="5">Refunded</td><td class="pl-num">&minus;<?= money((int)$o['refunded_cents']) ?></td></tr><?php endif; ?>
       </tfoot>
     </table>
     <?php if (trim((string)$o['admin_notes']) !== ''): ?>

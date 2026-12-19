@@ -44,7 +44,7 @@ function contact_send(array $m): bool
     $html = email_wrap($m['topic'] === 'sell' ? 'A shop wants to sell us yarn' : 'New message from the website',
         '<table style="border-collapse:collapse;font-size:15px;margin:0 0 16px">' . $rowsHtml . '</table>'
         . '<div style="border-left:3px solid #e6dccb;padding:4px 0 4px 14px;white-space:pre-wrap">' . e($m['message']) . '</div>'
-        . '<p style="margin:16px 0 0;font-size:13px;color:#7a6f66">Reply to this email to answer ' . e($m['name']) . ' directly.</p>');
+        . '<p style="margin:16px 0 0;font-size:13px;color:#7a6f66">Reply to this email to answer ' . e($m['name']) . ' directly.</p>', 'none');
     $text = $rowsText . "\n" . $m['message'] . "\n\nReply to this email to answer {$m['name']} directly.";
     $subject = ($m['topic'] === 'sell' ? 'Yarn to sell: ' : 'Website message: ') . ($m['shop'] !== '' ? $m['shop'] . ' (' . $m['name'] . ')' : $m['name']);
     if (!postmark_send((string)config('support_email'), $subject, $html, $text, 'contact-form', $m['email'])) {
@@ -58,10 +58,8 @@ function contact_send(array $m): bool
         ? 'Thanks for getting in touch about your yarn. We\'ll look over what you sent and get back to you soon, usually with a few questions about brands, quantities and colors.'
         : 'Thanks for getting in touch. We got your message and a real person will reply soon.';
     $receiptHtml = email_wrap('We got your message',
-        '<p>Hi ' . e($first) . ',</p><p>' . e($intro) . '</p>'
-        . '<p>If you need to add anything, just reply to this email.</p>'
-        . '<p style="margin-top:20px">The ' . e($store) . ' team</p>');
-    $receiptText = "Hi $first,\n\n$intro\n\nIf you need to add anything, just reply to this email.\n\nThe $store team";
+        '<p>Hi ' . e($first) . ',</p><p>' . e($intro) . '</p>');
+    $receiptText = "Hi $first,\n\n$intro" . email_signature_text();
     postmark_send($m['email'], 'We got your message | ' . $store, $receiptHtml, $receiptText, 'contact-receipt');
     return true;
 }

@@ -61,6 +61,23 @@ if ($ok) {
     }
 }
 
+// Refunds from the order page need Refunds: Write on a restricted key. Only a
+// read is tried here (it creates nothing); Write can't be tested without
+// making a refund.
+if ($ok) {
+    $full = str_starts_with($secret, 'sk_');
+    try {
+        stripe_request('GET', 'refunds', ['limit' => 1]);
+        $rows[] = ['Refunds', true, $full
+            ? 'A full secret key can make refunds. (A restricted key would need Refunds: Write.)'
+            : 'Reading refunds works (Refunds: Read or Write). Making refunds from the order page needs Refunds: Write; this check can\'t test Write without making a refund. If a refund says the key lacks permission: Stripe > Developers > API keys, edit the restricted key, set Refunds to Write.'];
+    } catch (Throwable $ex) {
+        $rows[] = ['Refunds', false, stripe_is_permission_error($ex)
+            ? 'This key can\'t read refunds, so it can\'t make them either. In Stripe > Developers > API keys, edit the restricted key and set Refunds to Write.'
+            : 'Could not check refunds: ' . stripe_redact_keys($ex->getMessage())];
+    }
+}
+
 // Connecticut sales tax: a Tax Rate made in the Stripe Dashboard, applied
 // by Checkout only to Connecticut shipping addresses.
 $rateId = stripe_key('ct_tax_rate');

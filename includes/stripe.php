@@ -28,7 +28,20 @@ function sales_tax_on(): bool
     return (bool)config('stripe.automatic_tax') || ct_tax_rate_id() !== '';
 }
 
-function stripe_request(string $method, string $path, array $params = []): array
+// Thrown by stripe_request(). httpStatus is 0 when no answer came back (the
+// outcome is unknown); stripeCode and stripeType are Stripe's error code and type.
+class StripeApiException extends RuntimeException
+{
+    public int $httpStatus = 0;
+    public string $stripeCode = '';
+    public string $stripeType = '';
+    public string $stripeMessage = '';
+}
+
+// $idempotencyKey: a caller's own key (refunds use one saved before the call,
+// so a retry or replay can never refund twice). Without it, POSTs get a key
+// made from the path and body.
+function stripe_request(string $method, string $path, array $params = [], ?string $idempotencyKey = null): array
 {
     // Local tests point this at a mock server. Never set on the live site.
     $base = rtrim(getenv('STRIPE_TEST_BASE') ?: 'https://api.stripe.com', '/') . '/v1/';
@@ -38,7 +51,7 @@ function stripe_request(string $method, string $path, array $params = []): array
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($params, '', '&'));
         // Retries of the same request body are safe.
-        $headers[] = 'Idempotency-Key: ' . hash('sha256', $path . serialize($params));
+        $headers[] = 'Idempotency-Key: ' . ($idempotencyKey ?? hash('sha256', $path . serialize($params)));
     } elseif ($params) {
         curl_setopt($ch, CURLOPT_URL, $base . ltrim($path, '/') . '?' . http_build_query($params));
     }
@@ -54,15 +67,38 @@ function stripe_request(string $method, string $path, array $params = []): array
     curl_close($ch);
 
     if ($body === false) {
-        throw new RuntimeException('Stripe request failed: ' . $error);
+        $ex = new StripeApiException('Stripe request failed: ' . $error);
+        $ex->stripeMessage = 'No answer from Stripe (' . $error . ').';
+        throw $ex;
     }
     $data = json_decode((string)$body, true);
     if ($status >= 400 || !is_array($data)) {
         $msg = $data['error']['message'] ?? ('HTTP ' . $status);
         $param = $data['error']['param'] ?? '';
-        throw new RuntimeException('Stripe error: ' . $msg . ($param !== '' ? ' (field: ' . $param . ')' : ''));
+        $ex = new StripeApiException('Stripe error: ' . stripe_redact_keys((string)$msg) . ($param !== '' ? ' (field: ' . $param . ')' : ''));
+        $ex->httpStatus = $status ?: 500;
+        $ex->stripeCode = (string)($data['error']['code'] ?? '');
+        $ex->stripeType = (string)($data['error']['type'] ?? '');
+        $ex->stripeMessage = stripe_redact_keys((string)$msg);
+        throw $ex;
     }
     return $data;
+}
+
+// Stripe's permission errors quote the (masked) key; keep even that out of
+// the page and the database.
+function stripe_redact_keys(string $text): string
+{
+    return (string)preg_replace('/\b(sk|rk|pk)_(live|test)_[A-Za-z0-9*]+/', '[API key]', $text);
+}
+
+// True when Stripe refused because a restricted key lacks a permission.
+function stripe_is_permission_error(Throwable $ex): bool
+{
+    if ($ex instanceof StripeApiException && $ex->httpStatus === 403) {
+        return true;
+    }
+    return stripos($ex->getMessage(), 'does not have the required permission') !== false;
 }
 
 // Checks the Stripe-Signature header and returns the decoded event, or null.

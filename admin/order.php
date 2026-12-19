@@ -2,6 +2,7 @@
 require __DIR__ . '/_auth.php';
 require __DIR__ . '/../includes/orders.php';
 require __DIR__ . '/../includes/shippo_admin.php';
+require __DIR__ . '/../includes/refunds.php';
 
 $id = (int)($_GET['id'] ?? 0);
 $order = order_by_id($id);
@@ -21,6 +22,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (isset($_POST['label_action'])) {
         shippo_admin_post($order, (string)$_POST['label_action']);
         redirect('/admin/order.php?id=' . $id . '#label');
+    }
+    if (isset($_POST['contact_action'])) {
+        contact_admin_post($order, (string)$_POST['contact_action']);
+        redirect('/admin/order.php?id=' . $id . '#contact');
+    }
+    if (isset($_POST['refund_action'])) {
+        refund_admin_post($order, (string)$_POST['refund_action']);
+        redirect('/admin/order.php?id=' . $id . '#refund');
     }
     $notes = trim((string)($_POST['admin_notes'] ?? ''));
     $tracking = trim((string)($_POST['tracking_number'] ?? ''));
@@ -53,7 +62,7 @@ admin_header('Order #' . strtoupper($order['public_id']));
 ?>
 <div class="head">
   <h1>Order #<?= e(strtoupper($order['public_id'])) ?></h1>
-  <p><?= e(ucfirst($order['status'])) ?><?= $order['paid_at'] ? ', paid ' . e(date('M j, Y g:ia', strtotime($order['paid_at']))) : '' ?></p>
+  <p><?= e(ucfirst($order['status'])) ?><?= $order['paid_at'] ? ', paid ' . e(date('M j, Y g:ia', strtotime($order['paid_at']))) : '' ?><?php if (!empty($order['refund_status'])): ?> <span class="badge refund-badge"><?= $order['refund_status'] === 'full' ? 'Refunded' : 'Partly refunded' ?></span><?php endif; ?></p>
 </div>
 <?php if (in_array($order['status'], ['paid', 'shipped'], true)): ?>
   <?php if (!shopify_can_push_stock() && !$order['inventory_pushed_at']): ?>
@@ -72,7 +81,7 @@ admin_header('Order #' . strtoupper($order['public_id']));
   <?php endif; ?>
 <?php endif; ?>
 <?php if ($order['oversold']): ?>
-  <p class="error">At least one item sold more than was in stock. Check the shelf before packing, and refund the short item in Stripe if needed.</p>
+  <p class="error">At least one item sold more than was in stock. Check the shelf before packing. If one is short, email the customer and refund it below.</p>
 <?php endif; ?>
 
 <div class="order-cols">
@@ -97,6 +106,7 @@ admin_header('Order #' . strtoupper($order['public_id']));
         <tr><td colspan="3">Shipping</td><td><?= money((int)$order['shipping_cents']) ?></td></tr>
         <?php if ((int)$order['tax_cents']): ?><tr><td colspan="3"><?= e(order_tax_label($order)) ?></td><td><?= money((int)$order['tax_cents']) ?></td></tr><?php endif; ?>
         <tr><th colspan="3">Total</th><th><?= money((int)$order['total_cents']) ?></th></tr>
+        <?php if ((int)($order['refunded_cents'] ?? 0) > 0): ?><tr><td colspan="3"><a href="#refund">Refunded</a></td><td>&minus;<?= money((int)$order['refunded_cents']) ?></td></tr><?php endif; ?>
       </tfoot>
     </table>
     </div>
@@ -115,6 +125,8 @@ admin_header('Order #' . strtoupper($order['public_id']));
 </div>
 
 <?php shippo_admin_section($order); ?>
+<?php contact_admin_section($order); ?>
+<?php refund_admin_section($order); ?>
 
 <form class="edit" method="post" action="/admin/order.php?id=<?= $id ?>">
   <?= csrf_field() ?>

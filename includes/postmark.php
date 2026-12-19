@@ -7,9 +7,11 @@ declare(strict_types=1);
 // replying to a contact form message goes to the person who sent it.
 function postmark_send(string $to, string $subject, string $html, string $text, ?string $tag = null, ?string $replyTo = null): bool
 {
+    postmark_last_error('');
     $token = (string)config('postmark.server_token');
     if ($token === '' || $token === 'CHANGE_ME') {
         error_log('Postmark not configured; skipped email "' . $subject . '" to ' . $to);
+        postmark_last_error('Postmark is not configured (postmark.server_token).');
         return false;
     }
     $payload = [
@@ -38,12 +40,29 @@ function postmark_send(string $to, string $subject, string $html, string $text, 
     ]);
     $body = curl_exec($ch);
     $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    $curlError = curl_error($ch);
     curl_close($ch);
     if ($status !== 200) {
         error_log('Postmark send failed (' . $status . '): ' . (is_string($body) ? $body : ''));
+        $answer = json_decode(is_string($body) ? $body : '', true);
+        $why = is_array($answer) ? (string)($answer['Message'] ?? '') : '';
+        postmark_last_error($status === 0
+            ? 'No answer from Postmark (' . ($curlError ?: 'network error') . ').'
+            : 'Postmark refused it (HTTP ' . $status . ($why !== '' ? ': ' . $why : '') . ').');
         return false;
     }
     return true;
+}
+
+// Why the last postmark_send() failed, in a short line for the admin (never
+// the token). Called with a string to set it.
+function postmark_last_error(?string $set = null): string
+{
+    static $last = '';
+    if ($set !== null) {
+        $last = mb_substr($set, 0, 250);
+    }
+    return $last;
 }
 
 // Sends up to 500 messages in one Postmark batch call. Each message is a
@@ -167,7 +186,80 @@ function order_summary(array $order): array
     return [$html, $rowsText];
 }
 
-function email_wrap(string $heading, string $inner): string
+// The store's signature, shown under every customer email. $signoff:
+// 'personal' adds "Warmly," and the signer (contact and refund emails),
+// 'team' signs as the team (order and shipping emails), 'none' leaves the
+// signature off (emails to the owner).
+function email_signer(): string
+{
+    return trim((string)config('email_signature.name', '')) ?: 'The ' . config('store_name') . ' team';
+}
+
+// True when the config names a person to sign with.
+function email_signer_named(): bool
+{
+    return trim((string)config('email_signature.name', '')) !== '';
+}
+
+function email_site_host(): string
+{
+    return preg_replace('/^www\./', '', (string)parse_url(url(), PHP_URL_HOST)) ?: (string)config('store_name');
+}
+
+function email_signature_html(string $signoff = 'team'): string
+{
+    if ($signoff === 'none') {
+        return '';
+    }
+    $store = e(config('store_name'));
+    $tagline = trim((string)config('tagline', '')) ?: 'Name-brand yarn, marked down.';
+    $support = (string)config('support_email');
+    $phone = trim((string)config('email_signature.phone', ''));
+    $small = 'font-family:Arial,Helvetica,sans-serif;font-size:13px;line-height:1.5;color:#7a6f66';
+    $link = 'color:#2f5d50;text-decoration:none';
+    $sign = $signoff === 'personal'
+        ? '<p style="margin:0 0 4px">Warmly,</p><p style="margin:0 0 18px">' . e(email_signer()) . (email_signer_named() ? '<br>' . $store : '') . '</p>'
+        : '<p style="margin:0 0 18px">' . e(email_signer()) . '</p>';
+    $contact = '<a href="' . e(url()) . '" style="' . $link . '">' . e(email_site_host()) . '</a>';
+    if ($support !== '') {
+        $contact .= ' &middot; <a href="mailto:' . e($support) . '" style="' . $link . '">' . e($support) . '</a>';
+    }
+    if ($phone !== '') {
+        $contact .= ' &middot; <a href="tel:' . e(preg_replace('/[^0-9+]/', '', $phone)) . '" style="' . $link . '">' . e($phone) . '</a>';
+    }
+    return '<p style="margin:24px 0 18px;' . $small . '">Questions? Just reply to this email.</p>'
+        . $sign
+        . '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="border-collapse:collapse;border-top:1px solid #e6dccb">'
+        . '<tr><td style="padding:16px 0 0">'
+        . '<a href="' . e(url()) . '" style="text-decoration:none"><img src="' . e(url('assets/logo.png')) . '" width="160" alt="' . $store . '" style="display:block;width:160px;max-width:100%;height:auto;border:0;font-family:Georgia,serif;font-size:20px;color:#2f2a26"></a>'
+        . '</td></tr>'
+        . '<tr><td style="padding:8px 0 0;font-family:Georgia,serif;font-size:14px;font-style:italic;color:#2f2a26">' . e($tagline) . '</td></tr>'
+        . '<tr><td style="padding:4px 0 0;' . $small . '">' . $contact . '</td></tr>'
+        . '</table>';
+}
+
+// The plain-text match for email_signature_html().
+function email_signature_text(string $signoff = 'team'): string
+{
+    if ($signoff === 'none') {
+        return '';
+    }
+    $store = (string)config('store_name');
+    $lines = ["\n\nQuestions? Just reply to this email.\n"];
+    $lines[] = $signoff === 'personal' ? "Warmly,\n" . email_signer() . (email_signer_named() ? "\n" . $store : '') : email_signer();
+    $contact = email_site_host();
+    if ((string)config('support_email') !== '') {
+        $contact .= ' · ' . config('support_email');
+    }
+    $phone = trim((string)config('email_signature.phone', ''));
+    if ($phone !== '') {
+        $contact .= ' · ' . $phone;
+    }
+    $lines[] = "--\n" . (trim((string)config('tagline', '')) ?: 'Name-brand yarn, marked down.') . "\n" . $contact;
+    return implode("\n", $lines) . "\n";
+}
+
+function email_wrap(string $heading, string $inner, string $signoff = 'team'): string
 {
     $store = e(config('store_name'));
     return '<div style="background:#f7f1e6;padding:24px;font-family:Georgia,serif;color:#2f2a26">'
@@ -175,7 +267,7 @@ function email_wrap(string $heading, string $inner): string
         . '<p style="margin:0 0 4px;font-size:13px;letter-spacing:.08em;text-transform:uppercase;color:#2f5d50">' . $store . '</p>'
         . '<h1 style="margin:0 0 16px;font-size:24px;font-weight:normal">' . e($heading) . '</h1>'
         . $inner
-        . '<p style="margin:24px 0 0;font-size:13px;color:#7a6f66">Questions? Just reply to this email.</p>'
+        . email_signature_html($signoff)
         . '</div></div>';
 }
 
@@ -187,7 +279,7 @@ function send_order_confirmation(array $order): void
     $html = email_wrap('Thanks for your order!',
         '<p>Hi ' . e($name) . ', we got your order <strong>#' . e($ref) . '</strong> and are winding it up now. '
         . 'We will email you again when it ships.</p>' . $tableHtml);
-    $text = "Hi $name,\n\nThanks for your order #$ref. We will email you again when it ships.\n\n$tableText";
+    $text = "Hi $name,\n\nThanks for your order #$ref. We will email you again when it ships.\n\n$tableText" . email_signature_text();
     postmark_send((string)$order['email'], 'Your ' . config('store_name') . ' order #' . $ref, $html, $text, 'order-confirmation');
 
     send_order_owner_notice($order);
@@ -234,7 +326,7 @@ function send_order_owner_notice(array $order): bool
         . '<p style="margin:0 0 4px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:#7a6f66">Items</p>'
         . '<table style="width:100%;border-collapse:collapse;font-size:15px">' . $rowsHtml . $totalsHtml . '</table>'
         . '<p style="margin:16px 0 0;font-size:13px;color:#7a6f66">Paid ' . e(date('M j, Y g:ia', strtotime((string)($order['paid_at'] ?? 'now')))) . '. Reply to this email to write to the customer.</p>'
-        . '<p><a href="' . e($adminUrl) . '">Open the order in admin</a> to mark it shipped and add tracking.</p>');
+        . '<p><a href="' . e($adminUrl) . '">Open the order in admin</a> to mark it shipped and add tracking.</p>', 'none');
     $text = "New order #$ref\n" . ((int)$order['oversold'] ? "HEADS UP: at least one item was oversold. Check stock before packing.\n" : '')
         . "\nShip to:\n$address\n\nCustomer: {$order['name']} <{$order['email']}>\n\nItems:\n$rowsText\n$totalsText\nOpen in admin: $adminUrl\n";
     return postmark_send($owner, 'New order #' . $ref . ' (' . money((int)$order['total_cents']) . ') for ' . trim((string)$order['name']), $html, $text, 'order-owner', (string)$order['email'] ?: null);
@@ -260,5 +352,5 @@ function send_shipping_notice(array $order, ?string $trackingUrl = null): bool
     $html = email_wrap('Your yarn is on its way',
         '<p>Hi ' . e($name) . ', order <strong>#' . e($ref) . '</strong> has shipped.</p>' . $trackHtml);
     return postmark_send((string)$order['email'], 'Order #' . $ref . ' has shipped', $html,
-        "Hi $name,\n\nOrder #$ref has shipped.\n$trackText", 'order-shipped');
+        "Hi $name,\n\nOrder #$ref has shipped.\n$trackText" . email_signature_text(), 'order-shipped');
 }

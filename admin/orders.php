@@ -1,5 +1,6 @@
 <?php
 require __DIR__ . '/_auth.php';
+require __DIR__ . '/../includes/orders.php';
 
 $statuses = ['paid' => 'To ship', 'shipped' => 'Shipped', 'pending' => 'Abandoned / in checkout', 'expired' => 'Expired', 'all' => 'All'];
 $status = isset($_GET['status']) && isset($statuses[$_GET['status']]) ? $_GET['status'] : 'paid';
@@ -9,6 +10,10 @@ $args = [];
 if ($status !== 'all') {
     $sql .= ' WHERE o.status = ?';
     $args[] = $status;
+}
+if ($status === 'paid') {
+    // Fully refunded orders have nothing left to ship.
+    $sql .= order_not_fully_refunded_sql('o');
 }
 $sql .= ' ORDER BY o.created_at ' . ($status === 'paid' ? 'ASC' : 'DESC') . ' LIMIT 200';
 $st = db()->prepare($sql);
@@ -32,7 +37,7 @@ admin_header('Orders');
   <tbody>
   <?php foreach ($orders as $o): ?>
     <tr>
-      <td><a href="/admin/order.php?id=<?= (int)$o['id'] ?>">#<?= e(strtoupper($o['public_id'])) ?></a><?= $o['oversold'] ? ' <span class="flag">oversold</span>' : '' ?><?php if (!empty($o['label_transaction_id']) && ($o['label_status'] ?? '') === 'purchased'): ?> <span class="badge" title="<?= e(trim($o['label_carrier'] . ' label' . ((int)$o['label_test'] ? ', test only' : ''))) ?>"><?= (int)$o['label_test'] ? 'Test label' : 'Label' ?></span><?php endif; ?></td>
+      <td><a href="/admin/order.php?id=<?= (int)$o['id'] ?>">#<?= e(strtoupper($o['public_id'])) ?></a><?= $o['oversold'] ? ' <span class="flag">oversold</span>' : '' ?><?php if (!empty($o['label_transaction_id']) && ($o['label_status'] ?? '') === 'purchased'): ?> <span class="badge" title="<?= e(trim($o['label_carrier'] . ' label' . ((int)$o['label_test'] ? ', test only' : ''))) ?>"><?= (int)$o['label_test'] ? 'Test label' : 'Label' ?></span><?php endif; ?><?php if (!empty($o['refund_status'])): ?> <span class="badge refund-badge"><?= $o['refund_status'] === 'full' ? 'Refunded' : 'Partly refunded' ?></span><?php endif; ?></td>
       <td><?= e(date('M j, g:ia', strtotime($o['paid_at'] ?? $o['created_at']))) ?></td>
       <td><?= e($o['name'] ?: 'Not given') ?><br><small><?= e($o['email']) ?></small></td>
       <td><?= (int)$o['skeins'] ?></td>

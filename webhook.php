@@ -4,11 +4,15 @@
 //   checkout.session.completed
 //   checkout.session.async_payment_succeeded
 //   checkout.session.expired
-// Sessions from Leafwood's other payments are ignored (no store metadata).
+//   refund.updated, refund.failed, charge.refund.updated (optional: keep the
+//   status of refunds made in admin up to date)
+// Sessions and refunds from Leafwood's other payments are ignored (no store
+// metadata).
 
 require __DIR__ . '/includes/bootstrap.php';
 require __DIR__ . '/includes/cart.php';
 require __DIR__ . '/includes/orders.php';
+require __DIR__ . '/includes/refunds.php';
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     http_response_code(405);
@@ -43,6 +47,12 @@ try {
             break;
         case 'checkout.session.expired':
             expire_from_session($session);
+            break;
+        case 'refund.updated':
+        case 'refund.failed':
+        case 'charge.refund.updated':
+            // Only refunds made from admin (metadata.store) are touched.
+            refund_webhook_update($session);
             break;
     }
 } catch (Throwable $ex) {
