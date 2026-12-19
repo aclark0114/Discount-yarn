@@ -68,6 +68,19 @@ function shippo_admin_post(array $order, string $action): void
     }
 }
 
+// Keeps the package and manual-box values the owner last sent for this order,
+// so the form shows them again after an error or a reload.
+function shippo_form_remember(int $orderId, string $package, array $post): void
+{
+    $memo = ['package' => $package];
+    if ($package === 'custom') {
+        foreach (['custom_length', 'custom_width', 'custom_height', 'custom_empty_oz'] as $f) {
+            $memo[$f] = substr(trim(str_replace(',', '.', (string)($post[$f] ?? ''))), 0, 12);
+        }
+    }
+    $_SESSION['shippo_form'][$orderId] = $memo;
+}
+
 function shippo_admin_rates(array $order): void
 {
     $id = (int)$order['id'];
@@ -77,11 +90,26 @@ function shippo_admin_rates(array $order): void
     }
     $packages = shippo_packages();
     $package = (string)($_POST['package'] ?? '');
-    if (!isset($packages[$package])) {
+    if ($package !== 'custom' && !isset($packages[$package])) {
         shippo_label_error('Choose a package.');
         return;
     }
-    $weight = round((float)str_replace(',', '.', (string)($_POST['weight_oz'] ?? '')), 1);
+    shippo_form_remember($id, $package, $_POST);
+    $custom = null;
+    if ($package === 'custom') {
+        $entered = shippo_custom_package($_POST);
+        if ($entered['errors']) {
+            shippo_label_error(implode(' ', $entered['errors']));
+            return;
+        }
+        $custom = $entered['package'];
+    }
+    $rawWeight = (string)($_POST['weight_oz'] ?? '');
+    if ($custom !== null && trim($rawWeight) === '') {
+        // A blank weight on a manual box means yarn plus the empty box weight.
+        $rawWeight = (string)shippo_order_weight_oz($id, 'custom', $custom['weight_oz']);
+    }
+    $weight = round((float)str_replace(',', '.', $rawWeight), 1);
     if ($weight <= 0 || $weight > 1120) {
         shippo_label_error('Enter the weight in ounces (more than 0, at most 1120 oz / 70 lb).');
         return;
@@ -93,13 +121,13 @@ function shippo_admin_rates(array $order): void
         shippo_label_error(implode(' ', $errors));
         return;
     }
-    $result = shippo_get_rates($order, $package, $weight, $address);
+    $result = shippo_get_rates($order, $package, $weight, $address, $custom);
     if (!$result['ok']) {
         shippo_rates_cache_clear($id);
         shippo_label_error($result['error']);
         return;
     }
-    shippo_rates_cache_put($id, $result, $package, $weight);
+    shippo_rates_cache_put($id, $result, $package, $weight, $custom);
 }
 
 function shippo_admin_buy(array $order): void
@@ -236,7 +264,7 @@ function shippo_admin_label_view(array $order): void
 // "Box 8 x 6 x 4 in, about 4 oz empty"; the size is added when the label lacks it.
 function shippo_package_text(array $p): string
 {
-    $n = fn(float $v) => rtrim(rtrim(number_format($v, 1, '.', ''), '0'), '.');
+    $n = 'shippo_num_text';
     $size = $n($p['length']) . ' x ' . $n($p['width']) . ' x ' . $n($p['height']) . ' in';
     $text = str_contains($p['label'], $size) ? $p['label'] : $p['label'] . ' (' . $size . ')';
     return $text . ', ' . $n($p['weight_oz']) . ' oz empty';
@@ -247,8 +275,16 @@ function shippo_admin_buy_form(array $order): void
     $id = (int)$order['id'];
     $cache = shippo_rates_cache_get($id);
     $packages = shippo_packages();
-    $package = $cache['package'] ?? shippo_default_package();
-    $weight = $cache['weight_oz'] ?? shippo_order_weight_oz($id, $package);
+    $memo = $_SESSION['shippo_form'][$id] ?? [];
+    $memoPkg = (string)($memo['package'] ?? '');
+    $package = $cache['package'] ?? (($memoPkg === 'custom' || isset($packages[$memoPkg])) ? $memoPkg : shippo_default_package());
+    $manual = $package === 'custom';
+    $customVals = [];
+    foreach (['custom_length', 'custom_width', 'custom_height', 'custom_empty_oz'] as $f) {
+        $customVals[$f] = (string)($memo[$f] ?? '');
+    }
+    $emptyOz = shippo_form_num($customVals['custom_empty_oz']) ?? 0.0;
+    $weight = $cache['weight_oz'] ?? shippo_order_weight_oz($id, $package, $manual ? $emptyOz : null);
     $a = shippo_order_address($order);
     $grams = shippo_order_grams($id);
     // Package weights for the script that updates the weight when the package changes.
@@ -263,9 +299,21 @@ function shippo_admin_buy_form(array $order): void
         echo '<option value="' . e($key) . '" data-oz="' . e((string)$p['weight_oz']) . '"' . ($key === $package ? ' selected' : '') . '>'
             . e(shippo_package_text($p)) . '</option>';
     }
+    echo '<option value="custom" data-oz="0"' . ($manual ? ' selected' : '') . '>Manual entry (enter size)</option>';
     echo '</select></label>';
-    echo '<label>Weight (oz) <input name="weight_oz" id="label-weight" inputmode="decimal" value="' . e(rtrim(rtrim(number_format((float)$weight, 1, '.', ''), '0'), '.')) . '" data-yarn-oz="' . e((string)round($yarnOz, 3)) . '">'
+    echo '<label>Weight (oz) <input name="weight_oz" id="label-weight" inputmode="decimal" value="' . e(shippo_num_text((float)$weight)) . '" data-yarn-oz="' . e((string)round($yarnOz, 3)) . '">'
         . '<small class="muted-note">Yarn ' . (int)$grams . ' g (' . e(number_format($yarnOz, 1)) . ' oz) plus the package. Weigh the parcel if you can.</small></label></div>';
+
+    // Manual entry: shown only for the "custom" package. Disabled while hidden so
+    // a preset submit never sends or validates these fields.
+    $dis = $manual ? '' : ' disabled';
+    echo '<div class="cols label-custom" id="label-custom"' . ($manual ? '' : ' style="display:none"') . '>'
+        . '<label>Length (in) <input type="number" name="custom_length" id="custom-length" step="0.1" min="0.1" max="' . SHIPPO_CUSTOM_MAX_IN . '" inputmode="decimal" value="' . e($customVals['custom_length']) . '"' . $dis . '></label>'
+        . '<label>Width (in) <input type="number" name="custom_width" id="custom-width" step="0.1" min="0.1" max="' . SHIPPO_CUSTOM_MAX_IN . '" inputmode="decimal" value="' . e($customVals['custom_width']) . '"' . $dis . '></label>'
+        . '<label>Height (in) <input type="number" name="custom_height" id="custom-height" step="0.1" min="0.1" max="' . SHIPPO_CUSTOM_MAX_IN . '" inputmode="decimal" value="' . e($customVals['custom_height']) . '"' . $dis . '></label>'
+        . '<label>Empty box weight (oz) <input type="number" name="custom_empty_oz" id="custom-empty" step="0.1" min="0" max="' . SHIPPO_CUSTOM_MAX_EMPTY_OZ . '" inputmode="decimal" value="' . e($customVals['custom_empty_oz'] !== '' ? $customVals['custom_empty_oz'] : '0') . '"' . $dis . '>'
+        . '<small class="muted-note">Weight of the box and padding alone. The weight above is yarn plus this.</small></label>'
+        . '</div>';
 
     echo '<fieldset class="label-address"><legend>Ship to</legend>';
     if (!empty($a['parsed'])) {
@@ -285,7 +333,8 @@ function shippo_admin_buy_form(array $order): void
     echo '</form>';
 
     if ($cache) {
-        echo '<div class="rates" id="label-rates"><h3>Rates for ' . e($packages[$cache['package']]['label'] ?? $cache['package']) . ', ' . e(number_format((float)$cache['weight_oz'], 1)) . ' oz</h3>';
+        $boxName = !empty($cache['custom']) ? shippo_custom_label($cache['custom']) : ($packages[$cache['package']]['label'] ?? $cache['package']);
+        echo '<div class="rates" id="label-rates"><h3>Rates for ' . e($boxName) . ', ' . e(number_format((float)$cache['weight_oz'], 1)) . ' oz</h3>';
         foreach ($cache['messages'] as $m) {
             echo '<p class="muted-note">Shippo: ' . e($m) . '</p>';
         }
@@ -317,11 +366,33 @@ function shippo_admin_buy_form(array $order): void
 (function () {
   var pkg = document.getElementById('label-package');
   var w = document.getElementById('label-weight');
+  var box = document.getElementById('label-custom');
+  var emptyOz = document.getElementById('custom-empty');
+  var customInputs = box ? box.querySelectorAll('input') : [];
+  function isManual() { return pkg && pkg.value === 'custom'; }
+  function syncManual() {
+    if (!box) { return; }
+    var on = isManual();
+    box.style.display = on ? '' : 'none';
+    customInputs.forEach(function (i) { i.disabled = !on; });
+  }
+  // Presets add their own packaging weight (data-oz); manual entry adds the empty box weight typed in.
+  function recomputeWeight() {
+    var extra = 0;
+    if (isManual()) {
+      extra = parseFloat(String(emptyOz.value).replace(',', '.')) || 0;
+    } else {
+      extra = parseFloat(pkg.options[pkg.selectedIndex].getAttribute('data-oz') || '0');
+    }
+    var oz = parseFloat(w.getAttribute('data-yarn-oz')) + extra;
+    w.value = (Math.ceil(oz * 10) / 10).toString();
+  }
   if (pkg && w) {
-    pkg.addEventListener('change', function () {
-      var oz = parseFloat(w.getAttribute('data-yarn-oz')) + parseFloat(pkg.options[pkg.selectedIndex].getAttribute('data-oz') || '0');
-      w.value = (Math.ceil(oz * 10) / 10).toString();
-    });
+    pkg.addEventListener('change', function () { syncManual(); recomputeWeight(); });
+    if (emptyOz) {
+      emptyOz.addEventListener('input', function () { if (isManual()) { recomputeWeight(); } });
+    }
+    syncManual();
   }
   // One open confirmation at a time; a submitted buy can't be clicked twice.
   var boxes = document.querySelectorAll('.rate-buy');

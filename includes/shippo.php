@@ -10,6 +10,9 @@ declare(strict_types=1);
 const SHIPPO_RATES_TTL = 600;          // rates kept in the session for 10 minutes
 const SHIPPO_LOCK_STALE_SECONDS = 120; // after this an unfinished buy can be cleared by hand
 const GRAMS_PER_OZ = 28.349523125;
+const SHIPPO_CUSTOM_MAX_IN = 108;        // one side, inches
+const SHIPPO_CUSTOM_MAX_GIRTH_IN = 165;  // length + 2 x (width + height), carrier limit
+const SHIPPO_CUSTOM_MAX_EMPTY_OZ = 320;  // empty box weight
 
 function shippo_token(): string
 {
@@ -123,7 +126,8 @@ function shippo_packages(): array
 {
     $out = [];
     foreach ((array)config('shippo.packages', []) as $key => $p) {
-        if (!is_array($p)) {
+        // "custom" is the Manual entry choice on the label form, not a preset.
+        if (!is_array($p) || (string)$key === 'custom') {
             continue;
         }
         $out[(string)$key] = [
@@ -147,6 +151,69 @@ function shippo_default_package(): string
     return isset($packages[$key]) ? $key : (string)array_key_first($packages);
 }
 
+// A number typed into a form field ("4,5" counts as 4.5), or null when it is not one.
+function shippo_form_num($raw): ?float
+{
+    $t = trim(str_replace(',', '.', (string)$raw));
+    return $t !== '' && is_numeric($t) ? (float)$t : null;
+}
+
+// "12", "10.5": a size without trailing zeros.
+function shippo_num_text(float $v): string
+{
+    return rtrim(rtrim(number_format($v, 1, '.', ''), '0'), '.');
+}
+
+// "Custom box 12 x 10 x 6 in" for a manual-entry box.
+function shippo_custom_label(array $p): string
+{
+    return 'Custom box ' . shippo_num_text($p['length']) . ' x ' . shippo_num_text($p['width'])
+        . ' x ' . shippo_num_text($p['height']) . ' in';
+}
+
+// Reads the Manual entry box from the label form ($_POST). Returns
+// ['package' => array|null, 'errors' => [...]]; the package has the same keys
+// as a preset, with weight_oz set to the empty box weight.
+function shippo_custom_package(array $post): array
+{
+    $errors = [];
+    $dims = [];
+    $missing = false;
+    foreach (['length' => 'custom_length', 'width' => 'custom_width', 'height' => 'custom_height'] as $k => $field) {
+        $v = shippo_form_num($post[$field] ?? '');
+        if ($v === null) {
+            $missing = true;
+            continue;
+        }
+        $dims[$k] = round($v, 1);
+    }
+    if ($missing) {
+        $errors[] = 'Enter the box length, width and height in inches.';
+    } elseif ($dims['length'] <= 0 || $dims['width'] <= 0 || $dims['height'] <= 0
+        || max($dims) > SHIPPO_CUSTOM_MAX_IN) {
+        $errors[] = 'Each box dimension must be more than 0 and at most ' . SHIPPO_CUSTOM_MAX_IN . ' inches.';
+    } elseif ($dims['length'] + 2 * ($dims['width'] + $dims['height']) > SHIPPO_CUSTOM_MAX_GIRTH_IN) {
+        $errors[] = 'That box is larger than carriers accept (length plus girth over ' . SHIPPO_CUSTOM_MAX_GIRTH_IN . ' inches).';
+    }
+
+    $empty = shippo_form_num($post['custom_empty_oz'] ?? '') ?? 0.0;
+    if ($empty < 0 || $empty > SHIPPO_CUSTOM_MAX_EMPTY_OZ) {
+        $errors[] = 'The empty box weight must be from 0 to ' . SHIPPO_CUSTOM_MAX_EMPTY_OZ . ' oz.';
+    }
+    if ($errors) {
+        return ['package' => null, 'errors' => $errors];
+    }
+    $pkg = [
+        'label'     => '',
+        'length'    => $dims['length'],
+        'width'     => $dims['width'],
+        'height'    => $dims['height'],
+        'weight_oz' => round($empty, 1),
+    ];
+    $pkg['label'] = shippo_custom_label($pkg);
+    return ['package' => $pkg, 'errors' => []];
+}
+
 // Grams of yarn in the order: each item's grams per skein (or
 // default_skein_grams when the product has none or is gone) times quantity.
 function shippo_order_grams(int $orderId): int
@@ -163,10 +230,16 @@ function shippo_order_grams(int $orderId): int
 }
 
 // Parcel weight in ounces (yarn plus packaging), rounded up to 0.1 oz.
-function shippo_order_weight_oz(int $orderId, string $packageKey): float
+// For the manual-entry box the packaging is $customEmptyOz.
+function shippo_order_weight_oz(int $orderId, string $packageKey, ?float $customEmptyOz = null): float
 {
-    $pkg = shippo_packages()[$packageKey] ?? ['weight_oz' => 0];
-    $oz = shippo_order_grams($orderId) / GRAMS_PER_OZ + (float)$pkg['weight_oz'];
+    if ($packageKey === 'custom') {
+        $packagingOz = (float)($customEmptyOz ?? 0);
+    } else {
+        $pkg = shippo_packages()[$packageKey] ?? ['weight_oz' => 0];
+        $packagingOz = (float)$pkg['weight_oz'];
+    }
+    $oz = shippo_order_grams($orderId) / GRAMS_PER_OZ + $packagingOz;
     return ceil($oz * 10) / 10;
 }
 
@@ -329,16 +402,19 @@ function shippo_amount_cents($amount): int
 
 // Asks Shippo for rates. Returns ['ok', 'error', 'shipment_id', 'rates' => [...], 'messages' => [...]].
 // Each rate: id, carrier, service, token, cents, currency, days, terms.
-function shippo_get_rates(array $order, string $packageKey, float $weightOz, array $to): array
+// A manual-entry box comes in as $customPackage (see shippo_custom_package()).
+function shippo_get_rates(array $order, string $packageKey, float $weightOz, array $to, ?array $customPackage = null): array
 {
-    $packages = shippo_packages();
-    if (!isset($packages[$packageKey])) {
-        return ['ok' => false, 'error' => 'Unknown package.'];
+    if ($customPackage === null) {
+        $packages = shippo_packages();
+        if (!isset($packages[$packageKey])) {
+            return ['ok' => false, 'error' => 'Unknown package.'];
+        }
     }
     if (!shippo_from_ready()) {
         return ['ok' => false, 'error' => 'Add the ship-from address (shippo.from) to the config first.'];
     }
-    $pkg = $packages[$packageKey];
+    $pkg = $customPackage ?? $packages[$packageKey];
     $from = shippo_from_address();
     $body = [
         'address_from' => shippo_address_payload($from, $from['email']),
@@ -410,7 +486,7 @@ function shippo_preferred(array $rate): bool
 }
 
 // Session cache of the last rates fetched for each order.
-function shippo_rates_cache_put(int $orderId, array $result, string $packageKey, float $weightOz): void
+function shippo_rates_cache_put(int $orderId, array $result, string $packageKey, float $weightOz, ?array $customPackage = null): void
 {
     $_SESSION['shippo_rates'][$orderId] = [
         'nonce'       => bin2hex(random_bytes(16)),
@@ -420,6 +496,7 @@ function shippo_rates_cache_put(int $orderId, array $result, string $packageKey,
         'messages'    => $result['messages'],
         'package'     => $packageKey,
         'weight_oz'   => $weightOz,
+        'custom'      => $customPackage,
     ];
 }
 
