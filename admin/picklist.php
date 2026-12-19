@@ -56,6 +56,13 @@ function picklist_ref(array $o): string
     return '#' . strtoupper(substr((string)$o['public_id'], 0, 8));
 }
 
+// Groups a line into one combined pick row: the same product across orders, or
+// the same sku+name when the product no longer exists. Used for both lists.
+function picklist_group_key(?array $p, array $it): string
+{
+    return $p ? 'p' . (int)$p['id'] : 's' . $it['sku'] . '|' . $it['name'];
+}
+
 function picklist_thumb(?array $p, string $alt): string
 {
     $src = $p ? product_image($p, 120) : '/assets/yarn-placeholder.svg';
@@ -65,11 +72,12 @@ function picklist_thumb(?array $p, string $alt): string
 // Combined pick list: one row per product (or per sku+name when the product is gone).
 $pick = [];
 $totalSkeins = 0;
+$slipLines = 0;
 foreach ($orders as $o) {
     foreach ($itemsByOrder[(int)$o['id']] ?? [] as $it) {
         $pid = (int)($it['product_id'] ?? 0);
         $p = $pid && isset($productsById[$pid]) ? $productsById[$pid] : null;
-        $key = $p ? 'p' . $pid : 's' . $it['sku'] . '|' . $it['name'];
+        $key = picklist_group_key($p, $it);
         if (!isset($pick[$key])) {
             $pick[$key] = [
                 'product' => $p,
@@ -87,6 +95,7 @@ foreach ($orders as $o) {
         $pick[$key]['orders'][] = [picklist_ref($o), $q, (bool)$o['oversold']];
         $pick[$key]['ids'][(int)$o['id']] = (int)$o['id'];
         $totalSkeins += $q;
+        $slipLines++;
     }
 }
 // Tick keys for the remembered ticks (browser storage): the item plus the
@@ -139,18 +148,19 @@ admin_header('Pick list');
       </div>
     </div>
   </div>
+  <p class="pl-progress pl-progress-slips" id="pl-progress-slips" aria-live="polite"><strong>0</strong> of <?= (int)$slipLines ?> order <?= $slipLines === 1 ? 'line' : 'lines' ?> packed</p>
   <table class="pl-table">
     <thead><tr><th class="pl-tick"><span class="sr-only">Pulled</span></th><th>Photo</th><th>Item</th><th class="pl-num">Qty</th><th>Orders</th></tr></thead>
     <tbody>
-    <?php foreach ($pick as $row): ?>
-      <tr class="pl-row pl-pick" data-tick="<?= e('pick:' . $row['tick']) ?>">
+    <?php foreach ($pick as $gkey => $row): ?>
+      <tr class="pl-row pl-pick" data-tick="<?= e('pick:' . $row['tick']) ?>" data-pick-group="<?= e($gkey) ?>" data-qty="<?= (int)$row['qty'] ?>">
         <td class="pl-tick"><input type="checkbox" class="pl-box" aria-label="Pulled <?= e($row['name']) ?>"></td>
         <td class="pl-photo"><?= picklist_thumb($row['product'], $row['name']) ?></td>
         <td>
           <strong><?= e($row['name']) ?></strong><?= $row['color'] !== '' ? ' <span class="pl-color">' . e($row['color']) . '</span>' : '' ?>
           <small><?= e(implode(' · ', array_filter([$row['brand'], 'SKU ' . $row['sku']]))) ?></small>
         </td>
-        <td class="pl-num pl-qty"><?= (int)$row['qty'] ?></td>
+        <td class="pl-num pl-qty"><?= (int)$row['qty'] ?> <small class="pl-packed"></small></td>
         <td class="pl-orders"><?= implode(', ', array_map(fn($r) => e($r[0]) . ' x' . (int)$r[1] . ($r[2] ? '*' : ''), $row['orders'])) ?></td>
       </tr>
     <?php endforeach; ?>
@@ -202,7 +212,7 @@ admin_header('Pick list');
         $p = $pid && isset($productsById[$pid]) ? $productsById[$pid] : null;
         $label = $p ? $p['name'] . ($p['colorway'] !== '' ? ' (' . $p['colorway'] . ')' : '') : $it['name'];
       ?>
-        <tr class="pl-row" data-tick="<?= e('slip:' . (int)$o['id'] . ':' . (int)$it['id']) ?>">
+        <tr class="pl-row" data-tick="<?= e('slip:' . (int)$o['id'] . ':' . (int)$it['id']) ?>" data-pick-group="<?= e(picklist_group_key($p, $it)) ?>" data-qty="<?= (int)$it['quantity'] ?>">
           <td class="pl-tick"><input type="checkbox" class="pl-box" aria-label="Packed <?= e($it['name']) ?>"></td>
           <td class="pl-photo"><?= picklist_thumb($p, $it['name']) ?></td>
           <td><strong><?= e($label) ?></strong><small><?= e(implode(' · ', array_filter([$p['brand'] ?? '', 'SKU ' . $it['sku']]))) ?></small></td>
@@ -247,34 +257,58 @@ admin_header('Pick list');
   apply();
 
   // Ticks: tapping a row ticks it, ticked rows grey out, and ticks are kept
-  // in this browser (keyed by item and orders) until cleared.
+  // in this browser (keyed by item and orders) until cleared. A combined pick
+  // row also greys out when every packing slip line for it is ticked; that is
+  // derived from the slips and never saved on the pick row itself.
   var KEY = 'pl_ticks', KEEP = 30 * 86400000;
   var ticks = {};
   try { ticks = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { ticks = {}; }
   var rows = Array.prototype.slice.call(root.querySelectorAll('tr.pl-row'));
   var pickRows = rows.filter(function (r) { return r.classList.contains('pl-pick'); });
+  var slipRows = rows.filter(function (r) { return !r.classList.contains('pl-pick'); });
   var progress = document.getElementById('pl-progress');
+  var slipProgress = document.getElementById('pl-progress-slips');
+  var groups = Object.create(null);
+  slipRows.forEach(function (r) {
+    var g = r.getAttribute('data-pick-group');
+    (groups[g] = groups[g] || []).push(r);
+  });
+  function boxOf(row) { return row.querySelector('.pl-box'); }
   function save() {
     var now = Date.now();
     Object.keys(ticks).forEach(function (k) { if (now - ticks[k] > KEEP) { delete ticks[k]; } });
     try { localStorage.setItem(KEY, JSON.stringify(ticks)); } catch (e) {}
   }
   function paint(row) {
-    var box = row.querySelector('.pl-box');
-    row.classList.toggle('picked', box.checked);
+    row.classList.toggle('picked', boxOf(row).checked);
   }
   function count() {
-    var n = pickRows.filter(function (r) { return r.querySelector('.pl-box').checked; }).length;
+    var n = pickRows.filter(function (r) { return boxOf(r).checked; }).length;
     progress.innerHTML = '<strong>' + n + '</strong> of ' + pickRows.length + ' picked' + (n === pickRows.length && n > 0 ? ': all done' : '');
+    var s = slipRows.filter(function (r) { return boxOf(r).checked; }).length;
+    slipProgress.innerHTML = '<strong>' + s + '</strong> of ' + slipRows.length + ' order ' + (slipRows.length === 1 ? 'line' : 'lines') + ' packed';
+  }
+  // Recomputes every row from the saved slip and pick ticks, then the counts.
+  function refresh() {
+    slipRows.forEach(paint);
+    pickRows.forEach(function (row) {
+      var slips = groups[row.getAttribute('data-pick-group')] || [];
+      var allPacked = slips.length > 0 && slips.every(function (r) { return boxOf(r).checked; });
+      var packed = 0;
+      slips.forEach(function (r) { if (boxOf(r).checked) { packed += Number(r.getAttribute('data-qty')) || 0; } });
+      boxOf(row).checked = !!ticks[row.getAttribute('data-tick')] || allPacked;
+      paint(row);
+      row.querySelector('.pl-packed').textContent = packed > 0 ? packed + ' of ' + row.getAttribute('data-qty') + ' packed' : '';
+    });
+    count();
   }
   rows.forEach(function (row) {
-    var box = row.querySelector('.pl-box');
+    var box = boxOf(row);
     box.checked = !!ticks[row.getAttribute('data-tick')];
-    paint(row);
     box.addEventListener('change', function () {
       var k = row.getAttribute('data-tick');
       if (box.checked) { ticks[k] = Date.now(); } else { delete ticks[k]; }
-      save(); paint(row); count();
+      save(); refresh();
     });
     row.addEventListener('click', function (ev) {
       if (ev.target.closest('a, input, button, label')) { return; }
@@ -282,13 +316,13 @@ admin_header('Pick list');
       box.dispatchEvent(new Event('change'));
     });
   });
-  count();
+  refresh();
   var clear = document.getElementById('pl-clear'), conf = document.getElementById('pl-clear-confirm');
   clear.addEventListener('click', function () { conf.hidden = false; clear.hidden = true; });
   document.getElementById('pl-clear-no').addEventListener('click', function () { conf.hidden = true; clear.hidden = false; });
   document.getElementById('pl-clear-yes').addEventListener('click', function () {
-    rows.forEach(function (row) { delete ticks[row.getAttribute('data-tick')]; row.querySelector('.pl-box').checked = false; paint(row); });
-    save(); count();
+    rows.forEach(function (row) { delete ticks[row.getAttribute('data-tick')]; boxOf(row).checked = false; });
+    save(); refresh();
     conf.hidden = true; clear.hidden = false;
   });
 })();
